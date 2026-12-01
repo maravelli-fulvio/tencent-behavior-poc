@@ -17,3 +17,6 @@ reports/data/*
 .DS_Store
 .DS_Store?
 *.log
+
+!docs/assets/
+!docs/assets/**
