@@ -103,8 +103,9 @@ const objectPool = new TrackPool("object", {
 });
 
 const LEGACY_INTERVALS = new Set([12, 15, 20]);
+// hy4-flash ~30–50s: com inflight=2 quase tudo é descartado no tick de 2s
 const MAX_INFLIGHT = Math.max(
-  1,
+  4,
   Number(process.env.TOKENHUB_MAX_INFLIGHT || 4)
 );
 const FRAME_SCALE_W = Math.max(
