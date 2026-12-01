@@ -829,6 +829,63 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
+    /** Probe TokenHub com a chave do runtime (sem expor o secret). */
+    if (req.method === "GET" && p === "/api/tokenhub/probe") {
+      const key = process.env.TOKENHUB_API_KEY || "";
+      const base = (
+        process.env.TOKENHUB_BASE_URL || "https://tokenhub.tencentcloudmaas.com"
+      ).replace(/\/$/, "");
+      const model = process.env.TOKENHUB_VISION_MODEL || "hy4-flash";
+      const fingerprint = key
+        ? `${key.slice(0, 6)}…${key.slice(-4)} (len=${key.length})`
+        : null;
+      if (!key) {
+        return json(res, 200, {
+          ok: false,
+          fingerprint: null,
+          error: "TOKENHUB_API_KEY ausente no Render",
+        });
+      }
+      try {
+        const r = await fetch(base + "/v1/chat/completions", {
+          method: "POST",
+          headers: {
+            Authorization: "Bearer " + key,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            model,
+            messages: [{ role: "user", content: "Reply with ok" }],
+            max_tokens: 5,
+            temperature: 0,
+          }),
+        });
+        const raw = await r.json().catch(() => ({}));
+        const errMsg =
+          raw?.error?.message ||
+          raw?.error?.message_zh ||
+          (typeof raw?.error === "string" ? raw.error : null);
+        return json(res, 200, {
+          ok: r.ok,
+          httpStatus: r.status,
+          model,
+          fingerprint,
+          error: errMsg || null,
+          code: raw?.error?.code || null,
+          sample: r.ok
+            ? String(raw?.choices?.[0]?.message?.content || "").slice(0, 80)
+            : null,
+        });
+      } catch (e) {
+        return json(res, 200, {
+          ok: false,
+          fingerprint,
+          model,
+          error: String(e.message || e),
+        });
+      }
+    }
+
     if (req.method === "GET" && p === "/api/tracks") {
       return json(res, 200, tracksPayload());
     }
