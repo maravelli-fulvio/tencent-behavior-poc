@@ -11,16 +11,25 @@
   let busy = false;
   let playUrl = "";
   let zone = [];
-  let tracks = { people: [], objects: [], zoneLiveHit: false };
+  let serverTracks = { people: [], objects: [], zoneLiveHit: false };
+  let displayPeople = [];
   let lastAnalysis = null;
   let started = false;
   let hasFirstBox = false;
-  let trackPollMs = 100;
-  let lastTrackPaint = 0;
+  let trackPollMs = 200;
   let paintCount = 0;
   let paintWindowStart = performance.now();
-  let measuredTrackHz = 0;
+  let measuredPaintHz = 0;
   let intervalExplicit = localStorage.getItem("tb_interval_explicit") === "1";
+  let videoAvailable = true;
+  let effectiveIntervalSec = 2;
+
+  const motion = new LiveMotionTracker();
+  let posUpdateCount = 0;
+  let posWindowStart = performance.now();
+  let measuredPosHz = 0;
+  let lastPosAgeSec = null;
+  let lastLivePost = 0;
 
   const COLORS = {
     pessoa: "#3b82f6",
@@ -54,16 +63,17 @@
     }
   }
 
+  /** Retângulo útil do mídia (desconta barras pretas letterbox). */
   function contentRect(mediaEl, canvas) {
     const elW = canvas.width;
     const elH = canvas.height;
     const vw = mediaEl.videoWidth || mediaEl.naturalWidth || 0;
     const vh = mediaEl.videoHeight || mediaEl.naturalHeight || 0;
-    if (!vw || !vh) return { left: 0, top: 0, w: elW, h: elH };
+    if (!vw || !vh) return { left: 0, top: 0, w: elW, h: elH, ok: false };
     const scale = Math.min(elW / vw, elH / vh);
     const w = vw * scale;
     const h = vh * scale;
-    return { left: (elW - w) / 2, top: (elH - h) / 2, w, h };
+    return { left: (elW - w) / 2, top: (elH - h) / 2, w, h, ok: true };
   }
 
   function pctToCanvas(pt, rect) {
@@ -75,28 +85,30 @@
     };
   }
 
-  function drawBox(ctx, rect, box, color, label) {
+  function drawBox(ctx, rect, box, color, label, style) {
     const p = pctToCanvas(box, rect);
     if (p.w < 2 || p.h < 2) return;
-    const stale = !!box.stale || (box.ageSec != null && box.ageSec > 8);
-    const predicted = !!box.predicted && !stale;
+    const predicted = !!(style && style.predicted);
+    const stale = !!(style && style.stale);
     ctx.save();
-    ctx.globalAlpha = stale ? 0.45 : predicted ? 0.85 : 1;
+    ctx.globalAlpha = stale ? 0.4 : 1;
     ctx.strokeStyle = color;
     ctx.lineWidth = stale ? 1.5 : 2;
-    if (stale || predicted) ctx.setLineDash([5, 4]);
+    if (predicted || stale) ctx.setLineDash([4, 3]);
     else ctx.setLineDash([]);
     ctx.strokeRect(p.x, p.y, p.w, p.h);
     ctx.setLineDash([]);
     const tag = label || box.label || "";
     if (tag) {
       ctx.font = "12px IBM Plex Sans, sans-serif";
-      const tw = ctx.measureText(tag).width + 8;
-      const ty = Math.max(rect.top, p.y - 18);
+      const tw = Math.min(ctx.measureText(tag).width + 8, rect.w - 4);
+      let ty = p.y - 18;
+      if (ty < rect.top) ty = Math.min(rect.top + rect.h - 18, p.y + 2);
+      const tx = Math.max(rect.left, Math.min(p.x, rect.left + rect.w - tw));
       ctx.fillStyle = color;
-      ctx.fillRect(p.x, ty, tw, 18);
+      ctx.fillRect(tx, ty, tw, 18);
       ctx.fillStyle = "#fff";
-      ctx.fillText(tag, p.x + 4, ty + 13);
+      ctx.fillText(tag, tx + 4, ty + 13);
     }
     ctx.restore();
   }
@@ -122,40 +134,77 @@
     const a = pctToCanvas(poly[0], rect);
     ctx.font = "11px IBM Plex Sans, sans-serif";
     ctx.fillStyle = COLORS.zona;
-    ctx.fillText(hit ? "porta · HIT" : "área restrita · porta", a.x + 4, a.y + 14);
+    const labelY = Math.max(rect.top + 12, a.y + 14);
+    ctx.fillText(hit ? "porta · HIT" : "área restrita · porta", a.x + 4, labelY);
+  }
+
+  function mergeDisplayPeople() {
+    const local = motion.list();
+    if (local.length) {
+      displayPeople = local.map((p) => {
+        const srv = (serverTracks.people || []).find(
+          (s) => Number(s.trackId) === Number(p.trackId)
+        );
+        return {
+          ...p,
+          action: p.action || (srv && srv.action) || "",
+          insideZone: srv ? !!srv.insideZone : false,
+        };
+      });
+    } else {
+      displayPeople = serverTracks.people || [];
+    }
+    const ages = displayPeople.map((p) => p.ageSec).filter((n) => n != null);
+    lastPosAgeSec = ages.length ? Math.min(...ages) : null;
   }
 
   function paintLiveFixed() {
     syncCanvas(overlay, video);
     const rect = contentRect(video, overlay);
     octx.clearRect(0, 0, overlay.width, overlay.height);
-    drawZone(octx, rect, zone, !!tracks.zoneLiveHit);
+
+    if (!videoAvailable || !rect.ok) {
+      octx.fillStyle = "rgba(5,8,12,0.72)";
+      octx.fillRect(0, 0, overlay.width, overlay.height);
+      octx.fillStyle = "#e8eef6";
+      octx.font = "15px IBM Plex Sans, sans-serif";
+      octx.fillText("Vídeo indisponível", 16, 36);
+      paintCount++;
+      return;
+    }
+
+    drawZone(octx, rect, zone, !!serverTracks.zoneLiveHit);
 
     if (!hasFirstBox) {
       paintCount++;
       return;
     }
 
-    (tracks.objects || [])
-      .filter((o) => (o.ageSec == null || o.ageSec < 40) && o.w >= 2 && o.h >= 2)
+    (serverTracks.objects || [])
+      .filter((o) => (o.ageSec == null || o.ageSec < 45) && o.w >= 2 && o.h >= 2)
       .forEach((o) =>
-        drawBox(octx, rect, o, COLORS.objeto, o.label || "objeto")
+        drawBox(octx, rect, o, COLORS.objeto, o.label || "objeto", {
+          predicted: false,
+          stale: !!o.stale,
+        })
       );
-    (tracks.people || []).forEach((p) => {
+
+    displayPeople.forEach((p) => {
       const age =
-        p.ageSec != null && p.ageSec > 1.5
-          ? ` · ${Math.round(p.ageSec)}s`
-          : "";
+        p.ageSec != null && p.ageSec > 0.8 ? ` · ${p.ageSec.toFixed(1)}s` : "";
       const lab = p.action
-        ? `pessoa · ${p.action}${age}`
-        : `pessoa #${p.trackId || ""}${age}`;
-      drawBox(octx, rect, p, COLORS.pessoa, lab);
+        ? `#${p.trackId} · ${p.action}${age}`
+        : `#${p.trackId}${age}`;
+      drawBox(octx, rect, p, COLORS.pessoa, lab, {
+        predicted: !!p.predicted && !p.live,
+        stale: !!p.stale,
+      });
     });
 
     paintCount++;
     const elapsed = performance.now() - paintWindowStart;
     if (elapsed >= 1000) {
-      measuredTrackHz = Math.round((paintCount * 1000) / elapsed);
+      measuredPaintHz = Math.round((paintCount * 1000) / elapsed);
       paintCount = 0;
       paintWindowStart = performance.now();
     }
@@ -166,18 +215,23 @@
     const rect = contentRect(analysisImg, analysisOverlay);
     actx.clearRect(0, 0, analysisOverlay.width, analysisOverlay.height);
     if (!lastAnalysis?.detections) return;
+    if (!rect.ok) {
+      actx.fillStyle = "#e8eef6";
+      actx.font = "14px IBM Plex Sans, sans-serif";
+      actx.fillText("Vídeo indisponível", 16, 28);
+      return;
+    }
     drawZone(actx, rect, zone, !!lastAnalysis.detections.zoneHit);
     const det = lastAnalysis.detections;
     (det.objects || []).forEach((o) =>
-      drawBox(actx, rect, o, COLORS.objeto, o.label || "objeto")
+      drawBox(actx, rect, o, COLORS.objeto, o.label || "objeto", {})
     );
     (det.people || []).forEach((p) => {
       const lab = p.action ? `pessoa · ${p.action}` : "pessoa";
-      drawBox(actx, rect, p, COLORS.pessoa, lab);
+      drawBox(actx, rect, p, COLORS.pessoa, lab, {});
     });
   }
 
-  // remove broken paintLive - use only fixed
   function paintLoop() {
     paintLiveFixed();
     paintAnalysis();
@@ -196,18 +250,35 @@
       hls = new Hls({ enableWorker: true, lowLatencyMode: true });
       hls.loadSource(url);
       hls.attachMedia(video);
-      hls.on(Hls.Events.MANIFEST_PARSED, () => video.play().catch(() => {}));
+      hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        videoAvailable = true;
+        video.play().catch(() => {});
+      });
       hls.on(Hls.Events.ERROR, (_, data) => {
         if (data.fatal) {
+          videoAvailable = false;
+          motion.clear();
           playUrl = "";
           setTimeout(() => attachHls(url), 4000);
         }
       });
     } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
       video.src = url;
+      videoAvailable = true;
       video.play().catch(() => {});
     }
   }
+
+  video.addEventListener("playing", () => {
+    videoAvailable = true;
+  });
+  video.addEventListener("stalled", () => {
+    /* keep last boxes briefly */
+  });
+  video.addEventListener("error", () => {
+    videoAvailable = false;
+    motion.clear();
+  });
 
   function showCaption(el, text, empty) {
     if (!text) {
@@ -259,7 +330,8 @@
       analysisImg.hidden = false;
       if (analysisImg.src.indexOf(row.frame.id) === -1) {
         analysisImg.onload = () => paintAnalysis();
-        analysisImg.src = row.frame.imageUrl + "?t=" + encodeURIComponent(row.frame.id);
+        analysisImg.src =
+          row.frame.imageUrl + "?t=" + encodeURIComponent(row.frame.id);
       }
       $("frameIdChip").textContent = `ID: ${row.frame.id}`;
       $("frameTimeChip").textContent = `Frame ${new Date(
@@ -283,18 +355,27 @@
     }
   }
 
+  function updateCountChip() {
+    const nP = displayPeople.length;
+    const nO = (serverTracks.objects || []).length;
+    const ageTxt =
+      lastPosAgeSec != null ? ` · pos ${lastPosAgeSec.toFixed(1)}s` : "";
+    $("countChip").textContent = hasFirstBox
+      ? `${nP} pessoa · ${nO} obj · pos ${measuredPosHz || "—"} Hz · paint ${measuredPaintHz || "—"} Hz${ageTxt}`
+      : "Aguardando primeira análise";
+  }
+
   async function pollTracks() {
     try {
       const r = await fetch("/api/tracks");
       const t = await r.json();
-      tracks = t;
+      serverTracks = t;
       zone = t.zone || zone;
+      motion.syncFromServer(t.people || [], t.ts);
+      mergeDisplayPeople();
       const nP = t.counts?.people || 0;
       const nO = t.counts?.objects || 0;
       if (nP || nO) hasFirstBox = true;
-      $("countChip").textContent = hasFirstBox
-        ? `${nP} pessoa · ${nO} obj · ${measuredTrackHz || "—"} Hz`
-        : "Aguardando primeira análise";
       setPill(
         $("pillZone"),
         t.zoneLiveHit ? "warn" : "on",
@@ -304,14 +385,42 @@
       );
       showCaption(
         $("caption"),
-        hasFirstBox
-          ? t.zoneLiveHit
-            ? `Ao vivo · porta HIT: ${t.zoneLiveDetail || ""}`
-            : "Ao vivo · porta livre (histórico de eventos na lateral)"
-          : null,
+        !videoAvailable
+          ? "Vídeo indisponível"
+          : hasFirstBox
+            ? t.zoneLiveHit
+              ? `Ao vivo · porta HIT: ${t.zoneLiveDetail || ""}`
+              : `Ao vivo · porta livre · TokenHub ${effectiveIntervalSec}s`
+            : null,
         "Aguardando primeira análise"
       );
+      updateCountChip();
     } catch (_) {}
+  }
+
+  async function motionTick() {
+    if (!videoAvailable || video.readyState < 2) return;
+    const moved = motion.tick(video);
+    if (moved.length) {
+      posUpdateCount += moved.length;
+      mergeDisplayPeople();
+      updateCountChip();
+      const now = Date.now();
+      if (now - lastLivePost > 180) {
+        lastLivePost = now;
+        fetch("/api/tracks/live", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ people: moved, ts: new Date().toISOString() }),
+        }).catch(() => {});
+      }
+    }
+    const elapsed = performance.now() - posWindowStart;
+    if (elapsed >= 1000) {
+      measuredPosHz = Math.round((posUpdateCount * 1000) / elapsed);
+      posUpdateCount = 0;
+      posWindowStart = performance.now();
+    }
   }
 
   async function refreshStatus() {
@@ -326,7 +435,20 @@
     setPill($("pillStream"), active ? "on" : "warn", `Stream: ${s.stream}`);
     if (Array.isArray(s.zone)) zone = s.zone;
     if (s.playHls) attachHls(s.playHls);
-    if (s.tracks) tracks = s.tracks;
+    if (s.tracks) {
+      serverTracks = s.tracks;
+      motion.syncFromServer(s.tracks.people || [], s.tracks.ts);
+      mergeDisplayPeople();
+    }
+
+    effectiveIntervalSec = s.intervalSec || 2;
+    if (
+      s.intervalSec &&
+      $("intervalSec").value !== String(s.intervalSec) &&
+      !intervalExplicit
+    ) {
+      $("intervalSec").value = String(s.intervalSec);
+    }
 
     if (s.monitoring) {
       $("btnStart").disabled = true;
@@ -337,16 +459,14 @@
         : null;
       const ageTxt = ageAi != null ? ` · última há ${ageAi}s` : "";
       $("aiChip").textContent = s.analyzeBusy
-        ? `AI: TokenHub… (${s.inflight || 0}/${s.maxInflight || 3})${ageTxt}`
-        : `AI: ativa${ageTxt}`;
+        ? `AI: TokenHub… (${s.inflight || 0}/${s.maxInflight || 4})${ageTxt}`
+        : `AI: ativa · ${effectiveIntervalSec}s${ageTxt}`;
       setPill(
         $("pillAi"),
         s.analyzeBusy ? "warn" : ageAi != null && ageAi > 60 ? "warn" : "on",
         s.analyzeBusy
           ? `Análise: TokenHub (${s.inflight || 0} em voo)`
-          : ageAi != null && ageAi > 60
-            ? `Análise: lenta (há ${ageAi}s)`
-            : "Análise: ativa"
+          : `Análise: a cada ${effectiveIntervalSec}s`
       );
     }
 
@@ -361,17 +481,16 @@
     if (s.lastAnalysis) applyAnalysis(s.lastAnalysis);
 
     const m = s.metrics || {};
-    if (s.intervalSec && $("intervalSec").value !== String(s.intervalSec) && !intervalExplicit) {
-      $("intervalSec").value = String(s.intervalSec);
-    }
     $("metricsNote").textContent =
-      `TokenHub a cada ${s.intervalSec}s · inflight ${s.inflight || 0}/${s.maxInflight || 2} · ` +
+      `TokenHub efetivo: ${effectiveIntervalSec}s · inflight ${s.inflight || 0}/${s.maxInflight || 4} · ` +
       `iniciadas ${m.started || 0} · ok ${m.completed || 0} · desc. ${m.discarded || 0} · 429 ${m.http429 || 0} · ` +
       `p50 ${m.latencyP50Ms != null ? Math.round(m.latencyP50Ms) + "ms" : "—"} · ` +
       `p95 ${m.latencyP95Ms != null ? Math.round(m.latencyP95Ms) + "ms" : "—"} · ` +
-      `paint ~${measuredTrackHz || "—"} Hz.`;
+      `pos ${measuredPosHz || "—"} Hz (idade ${lastPosAgeSec != null ? lastPosAgeSec.toFixed(1) + "s" : "—"}) · ` +
+      `paint ${measuredPaintHz || "—"} Hz.`;
 
     renderFeed(s.history);
+    updateCountChip();
     return s;
   }
 
@@ -401,14 +520,16 @@
     }
   }
 
-  // intervalo: default 2s; se operador mudar o select, marca explicit
   (function initIntervalSelect() {
     const sel = $("intervalSec");
     const saved = localStorage.getItem("tb_interval_sec");
-    if (intervalExplicit && saved && [...sel.options].some((o) => o.value === saved)) {
+    if (
+      intervalExplicit &&
+      saved &&
+      [...sel.options].some((o) => o.value === saved)
+    ) {
       sel.value = saved;
-    } else if ([...sel.options].some((o) => o.value === "12" || o.value === "20") && !intervalExplicit) {
-      // migra herança antiga do painel para 2s
+    } else if (!intervalExplicit) {
       sel.value = "2";
     }
     sel.addEventListener("change", () => {
@@ -436,6 +557,7 @@
     $("btnStart").disabled = true;
     $("btnStop").disabled = false;
     started = true;
+    effectiveIntervalSec = body.intervalSec || intervalSec;
     await refreshStatus();
   }
 
@@ -462,8 +584,10 @@
     })
     .catch((e) => {
       $("statusText").textContent = "Falha: " + e.message;
+      videoAvailable = false;
     });
 
   setInterval(refreshStatus, 4000);
   setInterval(pollTracks, trackPollMs);
+  setInterval(motionTick, 100);
 })();

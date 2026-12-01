@@ -1,0 +1,258 @@
+/**
+ * Rastreador local no <video>: atualiza caixas entre respostas TokenHub.
+ * Template match em escala reduzida (sem rebobinar para âncoras atrasadas).
+ */
+(function (global) {
+  const WORK_W = 320;
+
+  function toGray(imageData) {
+    const { data, width, height } = imageData;
+    const g = new Float32Array(width * height);
+    for (let i = 0, p = 0; i < data.length; i += 4, p++) {
+      g[p] = data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114;
+    }
+    return { g, w: width, h: height };
+  }
+
+  function clamp(v, a, b) {
+    return Math.max(a, Math.min(b, v));
+  }
+
+  function extractPatch(gray, x, y, pw, ph) {
+    const out = new Float32Array(pw * ph);
+    let mean = 0;
+    for (let j = 0; j < ph; j++) {
+      for (let i = 0; i < pw; i++) {
+        const sx = clamp(x + i, 0, gray.w - 1);
+        const sy = clamp(y + j, 0, gray.h - 1);
+        const v = gray.g[sy * gray.w + sx];
+        out[j * pw + i] = v;
+        mean += v;
+      }
+    }
+    mean /= pw * ph || 1;
+    let varSum = 0;
+    for (let k = 0; k < out.length; k++) {
+      out[k] -= mean;
+      varSum += out[k] * out[k];
+    }
+    return { patch: out, energy: Math.sqrt(varSum / (out.length || 1)), mean };
+  }
+
+  function scoreAt(gray, patch, energy, x, y, pw, ph) {
+    if (energy < 4) return -1e9;
+    let dot = 0;
+    let mean = 0;
+    const n = pw * ph;
+    const vals = new Float32Array(n);
+    for (let j = 0; j < ph; j++) {
+      for (let i = 0; i < pw; i++) {
+        const sx = x + i;
+        const sy = y + j;
+        if (sx < 0 || sy < 0 || sx >= gray.w || sy >= gray.h) return -1e9;
+        const v = gray.g[sy * gray.w + sx];
+        vals[j * pw + i] = v;
+        mean += v;
+      }
+    }
+    mean /= n;
+    let e2 = 0;
+    for (let k = 0; k < n; k++) {
+      const d = vals[k] - mean;
+      vals[k] = d;
+      e2 += d * d;
+      dot += d * patch[k];
+    }
+    const denom = Math.sqrt(e2) * energy * n;
+    return denom > 1e-3 ? dot / (Math.sqrt(e2) * energy) : -1e9;
+  }
+
+  function search(gray, prevGray, boxPx, searchRad) {
+    const pw = Math.max(8, Math.round(boxPx.w * 0.7));
+    const ph = Math.max(10, Math.round(boxPx.h * 0.7));
+    const ox = Math.round(boxPx.x + (boxPx.w - pw) / 2);
+    const oy = Math.round(boxPx.y + (boxPx.h - ph) / 2);
+    const { patch, energy } = extractPatch(prevGray, ox, oy, pw, ph);
+    if (energy < 3.5) return null;
+
+    let best = -1e9;
+    let bestX = ox;
+    let bestY = oy;
+    const step = searchRad > 18 ? 2 : 1;
+    for (let dy = -searchRad; dy <= searchRad; dy += step) {
+      for (let dx = -searchRad; dx <= searchRad; dx += step) {
+        const x = ox + dx;
+        const y = oy + dy;
+        const s = scoreAt(gray, patch, energy, x, y, pw, ph);
+        if (s > best) {
+          best = s;
+          bestX = x;
+          bestY = y;
+        }
+      }
+    }
+    if (best < 0.22) return null;
+    return {
+      x: bestX - (boxPx.w - pw) / 2,
+      y: bestY - (boxPx.h - ph) / 2,
+      score: best,
+    };
+  }
+
+  class LiveMotionTracker {
+    constructor() {
+      this.canvas = document.createElement("canvas");
+      this.ctx = this.canvas.getContext("2d", { willReadFrequently: true });
+      this.prevGray = null;
+      this.workH = 0;
+      this.lastTs = 0;
+      this.local = new Map();
+      this.updates = 0;
+      this.lastUpdateTs = 0;
+    }
+
+    syncFromServer(people, serverTs) {
+      const seen = new Set();
+      for (const p of people || []) {
+        const id = Number(p.trackId);
+        if (!Number.isFinite(id)) continue;
+        seen.add(id);
+        const cur = this.local.get(id);
+        const anchorMs = p.anchorFrameMs || p.sourceFrameMs || 0;
+        if (!cur) {
+          this.local.set(id, {
+            trackId: id,
+            x: p.x,
+            y: p.y,
+            w: p.w,
+            h: p.h,
+            action: p.action || "",
+            label: p.label || "pessoa",
+            anchorMs,
+            updatedAt: Date.now(),
+            live: false,
+          });
+          continue;
+        }
+        // âncora nova e mais recente: corrige tamanho/ação; posição só se motion frouxo
+        if (anchorMs > (cur.anchorMs || 0)) {
+          cur.action = p.action || cur.action;
+          cur.label = p.label || cur.label;
+          cur.w = p.w;
+          cur.h = p.h;
+          cur.anchorMs = anchorMs;
+          const dist = Math.hypot(
+            cur.x + cur.w / 2 - (p.x + p.w / 2),
+            cur.y + cur.h / 2 - (p.y + p.h / 2)
+          );
+          if (!cur.live || dist > 22) {
+            cur.x = p.x;
+            cur.y = p.y;
+            cur.live = false;
+          } else {
+            cur.x = cur.x * 0.8 + p.x * 0.2;
+            cur.y = cur.y * 0.8 + p.y * 0.2;
+          }
+          cur.updatedAt = Date.now();
+        } else if (anchorMs && anchorMs < (cur.anchorMs || 0)) {
+          // TokenHub atrasado: nunca rebobina
+          cur.action = p.action || cur.action;
+        } else {
+          cur.action = p.action || cur.action;
+        }
+      }
+      for (const id of [...this.local.keys()]) {
+        if (!seen.has(id)) this.local.delete(id);
+      }
+    }
+
+    tick(video) {
+      if (!video || video.readyState < 2 || video.videoWidth < 16) return [];
+      const vw = video.videoWidth;
+      const vh = video.videoHeight;
+      const workW = WORK_W;
+      const workH = Math.max(1, Math.round((vh / vw) * workW));
+      if (this.canvas.width !== workW || this.canvas.height !== workH) {
+        this.canvas.width = workW;
+        this.canvas.height = workH;
+        this.prevGray = null;
+      }
+      this.ctx.drawImage(video, 0, 0, workW, workH);
+      const gray = toGray(this.ctx.getImageData(0, 0, workW, workH));
+      const now = Date.now();
+      const dt = this.lastTs ? (now - this.lastTs) / 1000 : 0.1;
+      this.lastTs = now;
+
+      const moved = [];
+      if (!this.prevGray || this.prevGray.w !== gray.w) {
+        this.prevGray = gray;
+        return moved;
+      }
+
+      const sx = workW / 100;
+      const sy = workH / 100;
+      const searchRad = clamp(Math.round(10 + dt * 40), 8, 28);
+
+      for (const t of this.local.values()) {
+        const boxPx = {
+          x: t.x * sx,
+          y: t.y * sy,
+          w: Math.max(6, t.w * sx),
+          h: Math.max(8, t.h * sy),
+        };
+        const movedTo = search(gray, this.prevGray, boxPx, searchRad);
+        if (!movedTo) continue;
+        const nx = (movedTo.x / sx);
+        const ny = (movedTo.y / sy);
+        const jump = Math.hypot(nx - t.x, ny - t.y);
+        if (jump > 18) continue;
+        t.x = clamp(nx, 0, 100 - t.w);
+        t.y = clamp(ny, 0, 100 - t.h);
+        t.live = true;
+        t.updatedAt = now;
+        this.updates += 1;
+        this.lastUpdateTs = now;
+        moved.push({
+          trackId: t.trackId,
+          x: t.x,
+          y: t.y,
+          w: t.w,
+          h: t.h,
+          action: t.action,
+        });
+      }
+
+      this.prevGray = gray;
+      return moved;
+    }
+
+    list() {
+      return [...this.local.values()].map((t) => ({
+        trackId: t.trackId,
+        kind: "person",
+        label: t.label,
+        action: t.action,
+        x: t.x,
+        y: t.y,
+        w: t.w,
+        h: t.h,
+        live: !!t.live,
+        predicted: !t.live,
+        ageSec: Math.max(0, (Date.now() - t.updatedAt) / 1000),
+        stale: Date.now() - t.updatedAt > 10000,
+      }));
+    }
+
+    clear() {
+      this.local.clear();
+      this.prevGray = null;
+    }
+
+    effectiveHz(windowMs = 5000) {
+      // aproximação: updates / janela — contador monotônico externo no monitor
+      return this.updates;
+    }
+  }
+
+  global.LiveMotionTracker = LiveMotionTracker;
+})(window);

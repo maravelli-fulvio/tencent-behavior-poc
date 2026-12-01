@@ -35,12 +35,12 @@ const PLAY_HLS_FALLBACK =
 
 const CAMERA_ID = process.env.CAMERA_ID || "noxtec-cam01";
 
-// Porta branca "Copa" (visão teto) — mesma DOOR_CEILING_ZONE do YOLO Live
+// Porta "Copa" inteira entre batentes (topo → base visível), frame câmera 16:9
 const DEFAULT_ZONE = [
-  { x: 56, y: 0 },
-  { x: 71, y: 0 },
-  { x: 72, y: 24 },
-  { x: 55, y: 24 },
+  { x: 58, y: 1 },
+  { x: 70, y: 1 },
+  { x: 71, y: 38 },
+  { x: 57, y: 38 },
 ];
 
 const ZONE_FILE = path.join(DATA, `zone-${CAMERA_ID}.json`);
@@ -51,13 +51,15 @@ function isBadDoorZone(pts) {
   const ys = pts.map((p) => Number(p.y));
   const minX = Math.min(...xs);
   const maxX = Math.max(...xs);
-  const minY = Math.min(...ys);
   const maxY = Math.max(...ys);
-  const area = (maxX - minX) * (maxY - minY);
-  // polígono alto demais (mesas) ou só painéis à direita da porta
-  if (maxY > 32 && area >= 400) return true;
-  if (minX >= 68 && maxX <= 95 && maxY <= 50) return true;
-  if (minX <= 62 && maxX >= 94 && maxY <= 55) return true;
+  const width = maxX - minX;
+  const area = width * (maxY - Math.min(...ys));
+  // cluster de mesas (centro) ou faixa só nos painéis à direita
+  if (area >= 900 && maxY >= 55) return true;
+  if (minX >= 72 && maxX <= 98 && maxY <= 55) return true;
+  if (width >= 28 && minX <= 55 && maxX >= 94 && maxY <= 55) return true;
+  // faixa só no teto (folha parcial) — queremos porta inteira
+  if (maxY <= 26 && width <= 18) return true;
   return false;
 }
 
@@ -147,10 +149,14 @@ const state = {
     http429: 0,
     latenciesMs: [],
     windowStartedAt: null,
+    positionUpdates: 0,
+    liveMotionApplied: 0,
+    liveMotionPosts: 0,
   },
   zoneLiveHit: false,
   zoneLiveDetail: "",
   allowExtraObjects: process.env.ALLOW_EXTRA_OBJECTS === "1",
+  pendingAnalyzeFrame: null,
 };
 
 function pushLatency(ms) {
@@ -537,11 +543,6 @@ async function runAnalyzeJob(frame) {
 /** Dispara análise a cada tick sem esperar a anterior (cota MAX_INFLIGHT). */
 async function scheduleAnalyzeTick() {
   state.metrics.started += 1;
-  if (state.inflight.size >= MAX_INFLIGHT) {
-    state.metrics.discarded += 1;
-    state.metrics.discardedBusy += 1;
-    return { discarded: true, reason: "max_inflight" };
-  }
   let frame;
   try {
     frame = await captureFrame();
@@ -550,11 +551,24 @@ async function scheduleAnalyzeTick() {
     state.lastError = String(e.message || e);
     return { discarded: true, reason: "capture_fail" };
   }
+
+  // saturação: prioriza frame recente, descarta o pendente antigo
   if (state.inflight.size >= MAX_INFLIGHT) {
+    if (
+      state.pendingAnalyzeFrame &&
+      frame.capturedAtMs > state.pendingAnalyzeFrame.capturedAtMs
+    ) {
+      state.metrics.discarded += 1;
+      state.metrics.discardedBusy += 1;
+      state.pendingAnalyzeFrame = frame;
+      return { discarded: true, reason: "queued_newer_pending" };
+    }
     state.metrics.discarded += 1;
     state.metrics.discardedBusy += 1;
-    return { discarded: true, reason: "max_inflight_after_capture" };
+    state.pendingAnalyzeFrame = frame;
+    return { discarded: true, reason: "max_inflight" };
   }
+
   state.inflight.set(frame.id, { startedAt: Date.now(), frameId: frame.id });
   state.analyzeBusy = true;
   runAnalyzeJob(frame)
@@ -562,6 +576,19 @@ async function scheduleAnalyzeTick() {
     .finally(() => {
       state.inflight.delete(frame.id);
       state.analyzeBusy = state.inflight.size > 0;
+      // puxa o frame mais recente que ficou pendente
+      if (state.pendingAnalyzeFrame && state.inflight.size < MAX_INFLIGHT) {
+        const next = state.pendingAnalyzeFrame;
+        state.pendingAnalyzeFrame = null;
+        state.inflight.set(next.id, { startedAt: Date.now(), frameId: next.id });
+        state.analyzeBusy = true;
+        runAnalyzeJob(next)
+          .catch((e) => console.error("[analyze]", e.message || e))
+          .finally(() => {
+            state.inflight.delete(next.id);
+            state.analyzeBusy = state.inflight.size > 0;
+          });
+      }
     });
   return { started: true, frameId: frame.id };
 }
@@ -672,6 +699,8 @@ function tracksPayload() {
   const people = peoplePool.list(now);
   const objects = objectPool.list(now);
   refreshZoneLive();
+  const ages = people.map((p) => p.ageSec).filter((n) => Number.isFinite(n));
+  const newestAge = ages.length ? Math.min(...ages) : null;
   return {
     ts: new Date(now).toISOString(),
     cameraId: CAMERA_ID,
@@ -684,11 +713,17 @@ function tracksPayload() {
     lastFrameId: state.lastAnalysis?.frame?.id || null,
     trackHz: state.metrics.trackHz,
     inflight: state.inflight.size,
+    positionAgeSec: newestAge,
+    positionUpdates: peoplePool.positionUpdates + objectPool.positionUpdates,
+    liveMotionApplied: state.metrics.liveMotionApplied,
   };
 }
 
 function metricsPayload() {
   const m = state.metrics;
+  const winMs = m.windowStartedAt
+    ? Math.max(1, Date.now() - new Date(m.windowStartedAt).getTime())
+    : 1;
   return {
     ...m,
     inflight: state.inflight.size,
@@ -697,6 +732,9 @@ function metricsPayload() {
     intervalExplicit: state.intervalExplicit,
     latencyP50Ms: percentile(m.latenciesMs, 50),
     latencyP95Ms: percentile(m.latenciesMs, 95),
+    positionUpdateHz:
+      ((peoplePool.positionUpdates + objectPool.positionUpdates) * 1000) / winMs,
+    liveMotionHz: (m.liveMotionApplied * 1000) / winMs,
     timeToFirstBoxMs:
       m.firstBoxAt && m.monitorStartedAt
         ? new Date(m.firstBoxAt) - new Date(m.monitorStartedAt)
@@ -791,6 +829,27 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, tracksPayload());
     }
 
+    /** Posições do rastreador ao vivo (frames do <video>) → porta entre TokenHub. */
+    if (req.method === "POST" && p === "/api/tracks/live") {
+      const raw = JSON.parse((await readBody(req)).toString("utf8") || "{}");
+      state.metrics.liveMotionPosts += 1;
+      const people = Array.isArray(raw.people) ? raw.people : [];
+      const resMotion = peoplePool.applyLiveMotion(people, {
+        now: Date.now(),
+        zonePoly: state.zone,
+      });
+      state.metrics.liveMotionApplied += resMotion.applied || 0;
+      if (resMotion.crossings?.length) {
+        applyCrossings(resMotion.crossings, state.lastFrame);
+      }
+      return json(res, 200, {
+        ok: true,
+        applied: resMotion.applied || 0,
+        crossings: resMotion.crossings || [],
+        tracks: tracksPayload(),
+      });
+    }
+
     if (req.method === "GET" && p === "/api/metrics") {
       return json(res, 200, metricsPayload());
     }
@@ -803,6 +862,11 @@ const server = http.createServer(async (req, res) => {
       state.metrics.discardedStale = 0;
       state.metrics.http429 = 0;
       state.metrics.latenciesMs = [];
+      state.metrics.liveMotionApplied = 0;
+      state.metrics.liveMotionPosts = 0;
+      state.metrics.positionUpdates = 0;
+      peoplePool.positionUpdates = 0;
+      objectPool.positionUpdates = 0;
       state.metrics.windowStartedAt = new Date().toISOString();
       return json(res, 200, metricsPayload());
     }
@@ -834,7 +898,7 @@ const server = http.createServer(async (req, res) => {
         panelNow,
         metrics: metricsPayload(),
         stack:
-          "CSS + TokenHub hy4-flash (frame 960px, fila≥4) + tracks (objetos estáticos) + porta Copa = DOOR_CEILING_ZONE YOLO.",
+          "CSS + TokenHub hy4-flash (2s, fila≥4) + motion ao vivo no vídeo + objetos estáticos + porta Copa inteira.",
       });
     }
 
