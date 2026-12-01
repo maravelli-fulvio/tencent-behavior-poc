@@ -162,12 +162,17 @@
     const rect = contentRect(video, overlay);
     octx.clearRect(0, 0, overlay.width, overlay.height);
 
-    if (!videoAvailable || !rect.ok) {
+    if (!videoAvailable) {
       octx.fillStyle = "rgba(5,8,12,0.72)";
       octx.fillRect(0, 0, overlay.width, overlay.height);
       octx.fillStyle = "#e8eef6";
       octx.font = "15px IBM Plex Sans, sans-serif";
       octx.fillText("Vídeo indisponível", 16, 36);
+      paintCount++;
+      return;
+    }
+    if (!rect.ok) {
+      // mídia ainda carregando (sem videoWidth) — não limpa tracks
       paintCount++;
       return;
     }

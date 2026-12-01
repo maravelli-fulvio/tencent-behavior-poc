@@ -35,12 +35,12 @@ const PLAY_HLS_FALLBACK =
 
 const CAMERA_ID = process.env.CAMERA_ID || "noxtec-cam01";
 
-// Porta "Copa" inteira entre batentes (topo → base visível), frame câmera 16:9
+// Porta "Copa" inteira entre batentes laranja (calibração frame 960×540)
 const DEFAULT_ZONE = [
-  { x: 58, y: 1 },
-  { x: 70, y: 1 },
-  { x: 71, y: 38 },
-  { x: 57, y: 38 },
+  { x: 60, y: 7 },
+  { x: 72, y: 7 },
+  { x: 73, y: 52 },
+  { x: 59, y: 52 },
 ];
 
 const ZONE_FILE = path.join(DATA, `zone-${CAMERA_ID}.json`);
@@ -60,6 +60,8 @@ function isBadDoorZone(pts) {
   if (width >= 28 && minX <= 55 && maxX >= 94 && maxY <= 55) return true;
   // faixa só no teto (folha parcial) — queremos porta inteira
   if (maxY <= 26 && width <= 18) return true;
+  // polígono curto demais na vertical
+  if (maxY < 40) return true;
   return false;
 }
 
@@ -147,6 +149,7 @@ const state = {
     discardedBusy: 0,
     discardedStale: 0,
     http429: 0,
+    analyzeErrors: 0,
     latenciesMs: [],
     windowStartedAt: null,
     positionUpdates: 0,
@@ -531,9 +534,10 @@ async function runAnalyzeJob(frame) {
     return row;
   } catch (e) {
     if (e.status === 429) state.metrics.http429 += 1;
+    state.metrics.analyzeErrors += 1;
     state.lastError = String(e.message || e);
-    state.metrics.completed += 1;
-    pushLatency(Date.now() - t0);
+    // erro não entra em latência de sucesso nem como "completed" OK
+    state.metrics.completed += 1; // tentativa finalizada
     throw e;
   } finally {
     state.analyzeBusy = state.inflight.size > 1;

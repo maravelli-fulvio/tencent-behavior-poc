@@ -1,11 +1,11 @@
 {
   "cameraId": "noxtec-cam01",
   "polygon": [
-    { "x": 58, "y": 1 },
-    { "x": 70, "y": 1 },
-    { "x": 71, "y": 38 },
-    { "x": 57, "y": 38 }
+    { "x": 60, "y": 7 },
+    { "x": 72, "y": 7 },
+    { "x": 73, "y": 52 },
+    { "x": 59, "y": 52 }
   ],
-  "updatedAt": "2026-12-01T18:25:00.000Z",
-  "note": "Porta Copa inteira entre batentes (topo→base visível), % do frame da câmera"
+  "updatedAt": "2026-12-01T18:30:00.000Z",
+  "note": "Porta Copa entre batentes laranja (calibração door_calibrate.jpg 960x540)"
 }
