@@ -1,0 +1,19 @@
+{
+  "name": "tencent-behavior-poc",
+  "version": "0.1.0",
+  "private": true,
+  "description": "POC paralelo: Tencent ISS/TWeSee para comportamento via câmera (sem tocar Noxtec GPU)",
+  "scripts": {
+    "probe": "node scripts/probe-tencent.js",
+    "css:urls": "node scripts/css-urls.js",
+    "prompts:list": "node scripts/list-prompts.js",
+    "report:stub": "node scripts/write-sample-stub.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.7",
+    "tencentcloud-sdk-nodejs": "^4.1.0"
+  }
+}

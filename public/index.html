@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>Tencent Behavior POC</title>
+  <style>
+    :root { --bg:#0f1419; --card:#1a2332; --fg:#e7eef7; --muted:#8b9bb4; --accent:#2b6cb0; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: "IBM Plex Sans", system-ui, sans-serif; background:var(--bg); color:var(--fg); }
+    main { max-width: 920px; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
+    h1 { font-size: 1.6rem; margin: 0 0 .35rem; }
+    .sub { color: var(--muted); margin-bottom: 1.5rem; }
+    .card { background: var(--card); border-radius: 12px; padding: 1.1rem 1.25rem; margin-bottom: 1rem; }
+    .card h2 { font-size: 1rem; margin: 0 0 .6rem; }
+    .warn { border-left: 4px solid #c05621; }
+    .ok { border-left: 4px solid #2f855a; }
+    a { color: #63b3ed; }
+    code { background: #0b1016; padding: .15rem .4rem; border-radius: 4px; font-size: .9em; }
+    ol { margin: .4rem 0 0; padding-left: 1.2rem; color: var(--muted); }
+    li { margin: .35rem 0; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Tencent Behavior POC</h1>
+    <p class="sub">Lab paralelo para Gustavo — comportamento via câmera (ISS / TWeSee). GPU Noxtec intocada.</p>
+
+    <section class="card warn">
+      <h2>Isolamento</h2>
+      <p>Não reiniciar GPU Live · não editar <code>render-video-pipeline</code> · stream CSS: <code>noxtec-behavior-poc</code>.</p>
+    </section>
+
+    <section class="card ok">
+      <h2>Passos</h2>
+      <ol>
+        <li><code>cp .env.example .env</code> e preencher secrets</li>
+        <li><code>npm install && npm run probe</code></li>
+        <li><code>npm run css:urls</code> → push OBS no stream POC</li>
+        <li>Console ISS → device RTMP → prompts em <code>prompts/behavior-pt.json</code></li>
+        <li>Preencher <code>docs/COMPARATIVO_GUSTAVO.md</code></li>
+      </ol>
+    </section>
+
+    <section class="card">
+      <h2>Links</h2>
+      <p>
+        <a href="https://cloud.tencent.com/product/iss" target="_blank" rel="noopener">ISS</a> ·
+        <a href="https://cloud.tencent.com/document/product/1081/131558" target="_blank" rel="noopener">TWeSee</a> ·
+        <a href="https://cloud.tencent.com/product/iot-video-industry" target="_blank" rel="noopener">IoT Video</a>
+      </p>
+    </section>
+  </main>
+</body>
+</html>

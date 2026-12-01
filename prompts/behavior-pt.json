@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "locale": "pt-BR",
+  "use": "Colar no ISS visual understanding / TWeSee (adaptar idioma do console se exigir chinês/inglês)",
+  "prompts": [
+    {
+      "id": "P01_resumo_cena",
+      "title": "Resumo da cena",
+      "text": "Descreva em português o que está acontecendo neste escritório/loja: quantas pessoas, o que fazem, se alguém está parado ou andando."
+    },
+    {
+      "id": "P02_porta_zona",
+      "title": "Porta / área restrita",
+      "text": "Há uma porta branca ao fundo (lado direito/centro). Alguém entrou, saiu ou ficou parado nessa passagem nos últimos minutos? Responda sim/não e descreva."
+    },
+    {
+      "id": "P03_comportamento_cliente",
+      "title": "Comportamento",
+      "text": "Identifique comportamentos relevantes: pessoa sentada trabalhando, pessoa caminhando, pessoa próxima a monitor/notebook, possível interação na passagem da porta."
+    },
+    {
+      "id": "P04_objetos",
+      "title": "Objetos de interesse",
+      "text": "Liste monitores, notebooks e cadeiras visíveis e se alguém está usando-os agora."
+    },
+    {
+      "id": "P05_eventos",
+      "title": "Eventos acionáveis",
+      "text": "Liste eventos no formato: [HORA_APROX] [EVENTO] [DETALHE]. Eventos: pessoa_entrou, pessoa_saiu, pessoa_na_porta, pessoa_levantou, pessoa_sentou."
+    },
+    {
+      "id": "P06_busca_nl",
+      "title": "Busca (se o produto tiver search)",
+      "text": "pessoa na porta branca"
+    },
+    {
+      "id": "P07_condensar",
+      "title": "Dia condensado",
+      "text": "Gere um resumo de 5 bullets do período analisado focado em movimento de pessoas e uso da passagem da porta."
+    }
+  ]
+}
