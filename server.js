@@ -26,11 +26,12 @@ const PLAY_HLS_FALLBACK =
   process.env.BEHAVIOR_HLS_FALLBACK ||
   "http://33267.liveplay.myqcloud.com/live/noxtec-cam01.m3u8";
 
+// Porta de vidro ao fundo (frame madeira) — % do frame 16:9
 const DEFAULT_ZONE = [
-  { x: 56, y: 0 },
-  { x: 71, y: 0 },
-  { x: 72, y: 24 },
-  { x: 55, y: 24 },
+  { x: 54, y: 4 },
+  { x: 69, y: 4 },
+  { x: 70, y: 40 },
+  { x: 53, y: 40 },
 ];
 
 const state = {
@@ -258,7 +259,15 @@ async function analyzeBase64(b64) {
   return row;
 }
 
-async function analyzeLiveFrame() {
+async function analyzeLiveFrame(opts = {}) {
+  const waitBusy = opts.waitBusy !== false;
+  const started = Date.now();
+  while (state.analyzeBusy && waitBusy) {
+    if (Date.now() - started > 90000) {
+      throw new Error("análise anterior ainda em andamento");
+    }
+    await new Promise((r) => setTimeout(r, 250));
+  }
   if (state.analyzeBusy) return state.lastAnalysis;
   state.analyzeBusy = true;
   try {

@@ -43,34 +43,65 @@
     }
   }
 
+  // object-fit: contain → % da AI é do frame, não da área preta (letterbox)
+  function contentRect() {
+    const elW = overlay.width;
+    const elH = overlay.height;
+    const vw = video.videoWidth || 0;
+    const vh = video.videoHeight || 0;
+    if (!vw || !vh) {
+      return { left: 0, top: 0, w: elW, h: elH };
+    }
+    const scale = Math.min(elW / vw, elH / vh);
+    const w = vw * scale;
+    const h = vh * scale;
+    return {
+      left: (elW - w) / 2,
+      top: (elH - h) / 2,
+      w,
+      h,
+    };
+  }
+
+  function pctToCanvas(pt) {
+    const r = contentRect();
+    return {
+      x: r.left + (Number(pt.x) / 100) * r.w,
+      y: r.top + (Number(pt.y) / 100) * r.h,
+      w: ((Number(pt.w) || 0) / 100) * r.w,
+      h: ((Number(pt.h) || 0) / 100) * r.h,
+    };
+  }
+
   function drawBox(box, color, label) {
-    const x = (box.x / 100) * overlay.width;
-    const y = (box.y / 100) * overlay.height;
-    const w = (box.w / 100) * overlay.width;
-    const h = (box.h / 100) * overlay.height;
-    if (w < 2 || h < 2) return;
+    const p = pctToCanvas(box);
+    if (p.w < 2 || p.h < 2) return;
     octx.strokeStyle = color;
     octx.lineWidth = 2;
-    octx.strokeRect(x, y, w, h);
+    octx.strokeRect(p.x, p.y, p.w, p.h);
     const tag = label || box.label || "";
     if (tag) {
       octx.font = "12px IBM Plex Sans, sans-serif";
       const tw = octx.measureText(tag).width + 8;
+      const ty = Math.max(rTopSafe(p.y), p.y - 18);
       octx.fillStyle = color;
-      octx.fillRect(x, Math.max(0, y - 18), tw, 18);
+      octx.fillRect(p.x, ty, tw, 18);
       octx.fillStyle = "#fff";
-      octx.fillText(tag, x + 4, Math.max(12, y - 5));
+      octx.fillText(tag, p.x + 4, ty + 13);
     }
+  }
+
+  function rTopSafe(y) {
+    return Math.max(contentRect().top, y - 18);
   }
 
   function drawZone(poly, hit) {
     if (!poly || poly.length < 3) return;
     octx.beginPath();
     poly.forEach((pt, i) => {
-      const x = (pt.x / 100) * overlay.width;
-      const y = (pt.y / 100) * overlay.height;
-      if (i === 0) octx.moveTo(x, y);
-      else octx.lineTo(x, y);
+      const p = pctToCanvas(pt);
+      if (i === 0) octx.moveTo(p.x, p.y);
+      else octx.lineTo(p.x, p.y);
     });
     octx.closePath();
     octx.setLineDash([6, 4]);
@@ -82,6 +113,11 @@
       octx.fillStyle = "rgba(231, 76, 60, 0.18)";
       octx.fill();
     }
+    // rótulo na porta
+    const a = pctToCanvas(poly[0]);
+    octx.font = "11px IBM Plex Sans, sans-serif";
+    octx.fillStyle = COLORS.zona;
+    octx.fillText("área restrita · porta", a.x + 4, a.y + 14);
   }
 
   function paint() {
@@ -220,7 +256,12 @@
       });
       const row = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(row.error || `HTTP ${r.status}`);
-      applyDetections(row.detections || null);
+      if (!row || !row.detections) {
+        throw new Error(
+          (row && row.error) || "análise vazia — tente de novo em alguns segundos"
+        );
+      }
+      applyDetections(row.detections);
       await refreshStatus();
       $("aiChip").textContent = "AI: ok";
       setPill($("pillAi"), "on", "Análise: ok");
