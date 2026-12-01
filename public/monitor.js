@@ -90,25 +90,26 @@
     if (p.w < 2 || p.h < 2) return;
     const predicted = !!(style && style.predicted);
     const stale = !!(style && style.stale);
+    const labelH = 16;
     ctx.save();
     ctx.globalAlpha = stale ? 0.4 : 1;
     ctx.strokeStyle = color;
-    ctx.lineWidth = stale ? 1.5 : 2;
-    if (predicted || stale) ctx.setLineDash([4, 3]);
+    ctx.lineWidth = 1;
+    if (predicted || stale) ctx.setLineDash([3, 2]);
     else ctx.setLineDash([]);
-    ctx.strokeRect(p.x, p.y, p.w, p.h);
+    ctx.strokeRect(p.x + 0.5, p.y + 0.5, p.w, p.h);
     ctx.setLineDash([]);
     const tag = label || box.label || "";
     if (tag) {
-      ctx.font = "12px IBM Plex Sans, sans-serif";
+      ctx.font = "11px IBM Plex Sans, sans-serif";
       const tw = Math.min(ctx.measureText(tag).width + 8, rect.w - 4);
-      let ty = p.y - 18;
-      if (ty < rect.top) ty = Math.min(rect.top + rect.h - 18, p.y + 2);
+      let ty = p.y - labelH;
+      if (ty < rect.top) ty = Math.min(rect.top + rect.h - labelH, p.y + 2);
       const tx = Math.max(rect.left, Math.min(p.x, rect.left + rect.w - tw));
       ctx.fillStyle = color;
-      ctx.fillRect(tx, ty, tw, 18);
+      ctx.fillRect(tx, ty, tw, labelH);
       ctx.fillStyle = "#fff";
-      ctx.fillText(tag, tx + 4, ty + 13);
+      ctx.fillText(tag, tx + 4, ty + 12);
     }
     ctx.restore();
   }
@@ -122,13 +123,11 @@
       else ctx.lineTo(p.x, p.y);
     });
     ctx.closePath();
-    ctx.setLineDash([6, 4]);
     ctx.strokeStyle = COLORS.zona;
-    ctx.lineWidth = hit ? 3 : 2;
+    ctx.lineWidth = hit ? 1.75 : 1;
     ctx.stroke();
-    ctx.setLineDash([]);
     if (hit) {
-      ctx.fillStyle = "rgba(231, 76, 60, 0.18)";
+      ctx.fillStyle = "rgba(231, 76, 60, 0.14)";
       ctx.fill();
     }
     const a = pctToCanvas(poly[0], rect);
