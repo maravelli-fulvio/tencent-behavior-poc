@@ -35,12 +35,12 @@ const PLAY_HLS_FALLBACK =
 
 const CAMERA_ID = process.env.CAMERA_ID || "noxtec-cam01";
 
-// Porta "Copa" inteira entre batentes laranja (calibração frame 960×540)
+// Porta "Copa" entre batentes (topo → soleira visível; corta antes das mesas)
 const DEFAULT_ZONE = [
-  { x: 60, y: 7 },
-  { x: 72, y: 7 },
-  { x: 73, y: 52 },
-  { x: 59, y: 52 },
+  { x: 61, y: 6 },
+  { x: 72, y: 6 },
+  { x: 73, y: 36 },
+  { x: 60, y: 36 },
 ];
 
 const ZONE_FILE = path.join(DATA, `zone-${CAMERA_ID}.json`);
@@ -60,8 +60,8 @@ function isBadDoorZone(pts) {
   if (width >= 28 && minX <= 55 && maxX >= 94 && maxY <= 55) return true;
   // faixa só no teto (folha parcial) — queremos porta inteira
   if (maxY <= 26 && width <= 18) return true;
-  // polígono curto demais na vertical
-  if (maxY < 40) return true;
+  // polígono curto demais na vertical (só teto)
+  if (maxY < 30) return true;
   return false;
 }
 

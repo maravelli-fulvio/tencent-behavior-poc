@@ -1,11 +1,11 @@
 {
   "cameraId": "noxtec-cam01",
   "polygon": [
-    { "x": 60, "y": 7 },
-    { "x": 72, "y": 7 },
-    { "x": 73, "y": 52 },
-    { "x": 59, "y": 52 }
+    { "x": 61, "y": 6 },
+    { "x": 72, "y": 6 },
+    { "x": 73, "y": 36 },
+    { "x": 60, "y": 36 }
   ],
-  "updatedAt": "2026-12-01T18:30:00.000Z",
-  "note": "Porta Copa entre batentes laranja (calibração door_calibrate.jpg 960x540)"
+  "updatedAt": "2026-12-01T18:32:00.000Z",
+  "note": "Porta Copa entre batentes laranja até a soleira visível (sem cobrir mesas)"
 }
