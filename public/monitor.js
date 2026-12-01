@@ -78,18 +78,27 @@
   function drawBox(ctx, rect, box, color, label) {
     const p = pctToCanvas(box, rect);
     if (p.w < 2 || p.h < 2) return;
+    const stale = !!box.stale || (box.ageSec != null && box.ageSec > 8);
+    const predicted = !!box.predicted && !stale;
+    ctx.save();
+    ctx.globalAlpha = stale ? 0.45 : predicted ? 0.85 : 1;
     ctx.strokeStyle = color;
-    ctx.lineWidth = 2;
+    ctx.lineWidth = stale ? 1.5 : 2;
+    if (stale || predicted) ctx.setLineDash([5, 4]);
+    else ctx.setLineDash([]);
     ctx.strokeRect(p.x, p.y, p.w, p.h);
+    ctx.setLineDash([]);
     const tag = label || box.label || "";
-    if (!tag) return;
-    ctx.font = "12px IBM Plex Sans, sans-serif";
-    const tw = ctx.measureText(tag).width + 8;
-    const ty = Math.max(rect.top, p.y - 18);
-    ctx.fillStyle = color;
-    ctx.fillRect(p.x, ty, tw, 18);
-    ctx.fillStyle = "#fff";
-    ctx.fillText(tag, p.x + 4, ty + 13);
+    if (tag) {
+      ctx.font = "12px IBM Plex Sans, sans-serif";
+      const tw = ctx.measureText(tag).width + 8;
+      const ty = Math.max(rect.top, p.y - 18);
+      ctx.fillStyle = color;
+      ctx.fillRect(p.x, ty, tw, 18);
+      ctx.fillStyle = "#fff";
+      ctx.fillText(tag, p.x + 4, ty + 13);
+    }
+    ctx.restore();
   }
 
   function drawZone(ctx, rect, poly, hit) {
@@ -127,13 +136,19 @@
       return;
     }
 
-    (tracks.objects || []).forEach((o) =>
-      drawBox(octx, rect, o, COLORS.objeto, o.label || "objeto")
-    );
+    (tracks.objects || [])
+      .filter((o) => (o.ageSec == null || o.ageSec < 40) && o.w >= 2 && o.h >= 2)
+      .forEach((o) =>
+        drawBox(octx, rect, o, COLORS.objeto, o.label || "objeto")
+      );
     (tracks.people || []).forEach((p) => {
+      const age =
+        p.ageSec != null && p.ageSec > 1.5
+          ? ` · ${Math.round(p.ageSec)}s`
+          : "";
       const lab = p.action
-        ? `pessoa · ${p.action}`
-        : `pessoa #${p.trackId || ""}`;
+        ? `pessoa · ${p.action}${age}`
+        : `pessoa #${p.trackId || ""}${age}`;
       drawBox(octx, rect, p, COLORS.pessoa, lab);
     });
 
@@ -316,11 +331,22 @@
     if (s.monitoring) {
       $("btnStart").disabled = true;
       $("btnStop").disabled = false;
-      $("aiChip").textContent = s.analyzeBusy ? "AI: analisando…" : "AI: ativa";
+      const lastFin = s.metrics?.lastAnalyzeFinishedAt || s.lastAnalysis?.ts;
+      const ageAi = lastFin
+        ? Math.max(0, Math.round((Date.now() - new Date(lastFin).getTime()) / 1000))
+        : null;
+      const ageTxt = ageAi != null ? ` · última há ${ageAi}s` : "";
+      $("aiChip").textContent = s.analyzeBusy
+        ? `AI: TokenHub… (${s.inflight || 0}/${s.maxInflight || 3})${ageTxt}`
+        : `AI: ativa${ageTxt}`;
       setPill(
         $("pillAi"),
-        s.analyzeBusy ? "warn" : "on",
-        s.analyzeBusy ? "Análise: TokenHub…" : "Análise: ativa"
+        s.analyzeBusy ? "warn" : ageAi != null && ageAi > 60 ? "warn" : "on",
+        s.analyzeBusy
+          ? `Análise: TokenHub (${s.inflight || 0} em voo)`
+          : ageAi != null && ageAi > 60
+            ? `Análise: lenta (há ${ageAi}s)`
+            : "Análise: ativa"
       );
     }
 

@@ -35,24 +35,46 @@ const PLAY_HLS_FALLBACK =
 
 const CAMERA_ID = process.env.CAMERA_ID || "noxtec-cam01";
 
-// Porta de vidro inteira (topo→base, entre batentes) — sem invadir mesa/monitor
+// Porta branca "Copa" (visão teto) — mesma DOOR_CEILING_ZONE do YOLO Live
 const DEFAULT_ZONE = [
-  { x: 57, y: 2 },
-  { x: 68, y: 2 },
-  { x: 69, y: 50 },
-  { x: 56, y: 50 },
+  { x: 56, y: 0 },
+  { x: 71, y: 0 },
+  { x: 72, y: 24 },
+  { x: 55, y: 24 },
 ];
 
 const ZONE_FILE = path.join(DATA, `zone-${CAMERA_ID}.json`);
+
+function isBadDoorZone(pts) {
+  if (!pts || pts.length < 3) return true;
+  const xs = pts.map((p) => Number(p.x));
+  const ys = pts.map((p) => Number(p.y));
+  const minX = Math.min(...xs);
+  const maxX = Math.max(...xs);
+  const minY = Math.min(...ys);
+  const maxY = Math.max(...ys);
+  const area = (maxX - minX) * (maxY - minY);
+  // polígono alto demais (mesas) ou só painéis à direita da porta
+  if (maxY > 32 && area >= 400) return true;
+  if (minX >= 68 && maxX <= 95 && maxY <= 50) return true;
+  if (minX <= 62 && maxX >= 94 && maxY <= 55) return true;
+  return false;
+}
 
 function loadZone() {
   try {
     if (fs.existsSync(ZONE_FILE)) {
       const j = JSON.parse(fs.readFileSync(ZONE_FILE, "utf8"));
-      if (Array.isArray(j.polygon) && j.polygon.length >= 3) return j.polygon;
+      if (Array.isArray(j.polygon) && j.polygon.length >= 3) {
+        if (!isBadDoorZone(j.polygon)) return j.polygon;
+      }
     }
   } catch (_) {}
-  return DEFAULT_ZONE.map((p) => ({ ...p }));
+  const poly = DEFAULT_ZONE.map((p) => ({ ...p }));
+  try {
+    saveZone(poly);
+  } catch (_) {}
+  return poly;
 }
 
 function saveZone(poly) {
@@ -67,21 +89,27 @@ function saveZone(poly) {
 }
 
 const peoplePool = new TrackPool("person", {
-  maxMissed: 5,
-  iouThreshold: 0.1,
-  predHorizonSec: 3,
+  maxMissed: 4,
+  iouThreshold: 0.08,
+  predHorizonSec: 2.2,
+  maxTracks: 8,
 });
 const objectPool = new TrackPool("object", {
-  maxMissed: 6,
-  iouThreshold: 0.2,
+  maxMissed: 4,
+  iouThreshold: 0.25,
   stickyLabel: true,
-  predHorizonSec: 4,
+  predHorizonSec: 0,
+  maxTracks: 12,
 });
 
 const LEGACY_INTERVALS = new Set([12, 15, 20]);
 const MAX_INFLIGHT = Math.max(
   1,
-  Number(process.env.TOKENHUB_MAX_INFLIGHT || 2)
+  Number(process.env.TOKENHUB_MAX_INFLIGHT || 3)
+);
+const FRAME_SCALE_W = Math.max(
+  480,
+  Number(process.env.TOKENHUB_FRAME_WIDTH || 960)
 );
 
 const state = {
@@ -223,6 +251,7 @@ function hasFfmpeg() {
 function grabFrameJpeg(hlsUrl) {
   return new Promise((resolve, reject) => {
     const out = path.join(SAMPLES, `frame_${Date.now()}.jpg`);
+    // downscale → TokenHub mais rápido (hy4-flash ~30–50s em full-HD)
     const args = [
       "-y",
       "-hide_banner",
@@ -231,13 +260,15 @@ function grabFrameJpeg(hlsUrl) {
       "-rw_timeout",
       "8000000",
       "-user_agent",
-      "Mozilla/5.0 (compatible; tencent-behavior-poc/1.1)",
+      "Mozilla/5.0 (compatible; tencent-behavior-poc/1.2)",
       "-i",
       hlsUrl,
       "-frames:v",
       "1",
+      "-vf",
+      `scale=${FRAME_SCALE_W}:-2`,
       "-q:v",
-      "3",
+      "5",
       out,
     ];
     const child = spawn("ffmpeg", args, { stdio: ["ignore", "ignore", "pipe"] });
@@ -680,6 +711,17 @@ function startAnalyzeLoop(intervalSec, opts = {}) {
   if (state.analyzeTimer) clearInterval(state.analyzeTimer);
   if (state.predictTimer) clearInterval(state.predictTimer);
   state.monitoring = true;
+  // limpa fantasmas de sessão anterior
+  if (opts.resetTracks !== false) {
+    peoplePool.clear();
+    objectPool.clear();
+  }
+  if (isBadDoorZone(state.zone)) {
+    state.zone = DEFAULT_ZONE.map((p) => ({ ...p }));
+    try {
+      saveZone(state.zone);
+    } catch (_) {}
+  }
   state.metrics.monitorStartedAt =
     state.metrics.monitorStartedAt || new Date().toISOString();
   state.metrics.windowStartedAt = new Date().toISOString();
@@ -791,7 +833,7 @@ const server = http.createServer(async (req, res) => {
         panelNow,
         metrics: metricsPayload(),
         stack:
-          "CSS + TokenHub hy4-flash a cada 2s (fila concorrente) + rastreador contínuo + porta entrada/saída. ISS/TWeSee empacotado ainda bloqueado.",
+          "CSS + TokenHub hy4-flash (frame 960px, fila 3) + tracks (objetos estáticos) + porta Copa = DOOR_CEILING_ZONE YOLO.",
       });
     }
 
