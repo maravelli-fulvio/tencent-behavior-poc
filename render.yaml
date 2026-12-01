@@ -13,7 +13,7 @@ services:
       - key: MONITOR_INTERVAL_SEC
         value: "2"
       - key: TOKENHUB_MAX_INFLIGHT
-        value: "2"
+        value: "4"
       - key: TOKENHUB_BASE_URL
         value: https://tokenhub.tencentcloudmaas.com
       - key: TOKENHUB_VISION_MODEL

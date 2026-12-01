@@ -105,7 +105,7 @@ const objectPool = new TrackPool("object", {
 const LEGACY_INTERVALS = new Set([12, 15, 20]);
 const MAX_INFLIGHT = Math.max(
   1,
-  Number(process.env.TOKENHUB_MAX_INFLIGHT || 3)
+  Number(process.env.TOKENHUB_MAX_INFLIGHT || 4)
 );
 const FRAME_SCALE_W = Math.max(
   480,
