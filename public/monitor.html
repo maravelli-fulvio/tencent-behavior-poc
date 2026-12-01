@@ -4,7 +4,7 @@
   <meta charset="utf-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <title>Tencent Cloud · Behavior Monitor</title>
-  <link rel="stylesheet" href="/monitor.css?v=5"/>
+  <link rel="stylesheet" href="/monitor.css?v=6"/>
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js"></script>
 </head>
 <body>
@@ -18,8 +18,8 @@
       />
     </a>
     <div class="titleblock">
-      <p class="kicker">POC Gustavo · CSS + TokenHub AI (nuvem Tencent)</p>
-      <h1>Monitoramento ao vivo — pessoas, objetos, zona + comportamento</h1>
+      <p class="kicker">POC Gustavo · CSS + TokenHub AI · rastreador contínuo</p>
+      <h1>Monitoramento — ao vivo sincronizado + última análise</h1>
     </div>
     <p class="meta">
       <span class="gpu-pill" id="statusPill">
@@ -29,18 +29,33 @@
     </p>
   </header>
 
-  <main class="layout">
+  <main class="layout dual">
     <section class="stage" aria-label="Vídeo ao vivo">
+      <div class="stage-label">Ao vivo <span id="liveHint">(rastreador)</span></div>
       <video id="video" playsinline muted autoplay></video>
       <canvas id="overlay"></canvas>
       <div class="hud">
-        <span class="chip" id="clockChip">--/--/---- --:--:--</span>
+        <span class="chip" id="clockChip">Painel: --</span>
         <span class="chip" id="streamChip">Stream: …</span>
-        <span class="chip" id="aiChip">AI: parada</span>
-        <span class="chip" id="countChip">0 pessoa · 0 obj</span>
+        <span class="chip" id="aiChip">AI: …</span>
+        <span class="chip" id="countChip">Aguardando primeira análise</span>
+        <span class="chip" id="lagChip">Lag: —</span>
       </div>
       <div class="overlay-caption empty" id="caption">
-        Monitoramento inicia sozinho — a AI Tencent marca pessoas/objetos/zona e descreve o comportamento.
+        Aguardando primeira análise
+      </div>
+    </section>
+
+    <section class="stage analysis" aria-label="Última análise da IA">
+      <div class="stage-label">Última análise da IA</div>
+      <img id="analysisImg" alt="Frame analisado" hidden/>
+      <canvas id="analysisOverlay"></canvas>
+      <div class="hud">
+        <span class="chip" id="frameTimeChip">Frame: —</span>
+        <span class="chip" id="frameIdChip">ID: —</span>
+      </div>
+      <div class="overlay-caption empty" id="analysisCaption">
+        Ainda sem frame associado a uma resposta TokenHub.
       </div>
     </section>
 
@@ -54,40 +69,39 @@
         </div>
         <div class="status-grid">
           <div class="status-pill" id="pillStream"><span class="dot"></span><span>Stream: …</span></div>
-          <div class="status-pill" id="pillAi"><span class="dot"></span><span>Análise: parada</span></div>
-          <div class="status-pill" id="pillZone"><span class="dot"></span><span>Zona: ok</span></div>
+          <div class="status-pill" id="pillAi"><span class="dot"></span><span>Análise: …</span></div>
+          <div class="status-pill" id="pillZone"><span class="dot"></span><span>Zona ao vivo: livre</span></div>
         </div>
-        <label for="intervalSec">Intervalo (s)</label>
+        <label for="intervalSec">Intervalo TokenHub (s)</label>
         <select id="intervalSec">
+          <option value="8">8</option>
+          <option value="10">10</option>
+          <option value="12" selected>12</option>
           <option value="15">15</option>
-          <option value="20" selected>20</option>
-          <option value="30">30</option>
-          <option value="45">45</option>
+          <option value="20">20</option>
         </select>
-        <p class="note">
-          Stack deste POC: <strong>CSS</strong> (stream) + <strong>TokenHub</strong> (VLM Tencent na nuvem).
-          ISS/TWeSee “produto fechado” ainda sem device/VL na conta — mesmo objetivo de negócio, caminho que funciona hoje.
-          GPU YOLO do Live <strong>não</strong> é chamada.
+        <p class="note" id="metricsNote">
+          Ao vivo usa rastreador (IoU + velocidade) entre ciclos TokenHub.
+          A coluna da direita mostra o frame exato da última resposta.
         </p>
       </section>
 
       <section>
         <h2>Legenda</h2>
         <div class="legend">
-          <span class="p">Pessoa</span>
-          <span class="o">Objeto</span>
-          <span class="z">Área restrita</span>
+          <span class="p">Pessoa (track)</span>
+          <span class="o">Objeto estável</span>
+          <span class="z">Área restrita (porta)</span>
         </div>
       </section>
 
       <section style="flex:1">
-        <h2>Eventos / resumos</h2>
+        <h2>Eventos (histórico com imagem)</h2>
         <ul class="feed" id="feed"></ul>
       </section>
     </aside>
   </main>
 
-  <canvas id="grab" hidden></canvas>
-  <script src="/monitor.js?v=5"></script>
+  <script src="/monitor.js?v=6"></script>
 </body>
 </html>

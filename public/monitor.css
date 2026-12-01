@@ -62,8 +62,15 @@ body {
   gap: 0;
   height: calc(100% - 58px);
 }
-@media (max-width: 960px) {
-  .layout { grid-template-columns: 1fr; height: auto; }
+.layout.dual {
+  grid-template-columns: 1.15fr 0.95fr 320px;
+}
+@media (max-width: 1200px) {
+  .layout.dual { grid-template-columns: 1fr 1fr; height: auto; }
+  .layout.dual .side { grid-column: 1 / -1; }
+}
+@media (max-width: 800px) {
+  .layout, .layout.dual { grid-template-columns: 1fr; height: auto; }
 }
 
 .stage {
@@ -73,21 +80,42 @@ body {
   border-right: 1px solid var(--line);
   overflow: hidden;
 }
+.stage-label {
+  position: absolute;
+  z-index: 4;
+  top: 10px;
+  right: 12px;
+  font-size: 0.72rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #c9d7ea;
+  background: rgba(8, 14, 22, 0.75);
+  border: 1px solid rgba(255,255,255,0.12);
+  padding: 0.25rem 0.5rem;
+  border-radius: 6px;
+}
 .stage video,
-.stage #overlay {
+.stage #overlay,
+.stage #analysisOverlay,
+.stage #analysisImg {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
 }
-.stage video {
+.stage video,
+.stage #analysisImg {
   object-fit: contain;
   background: #000;
   display: block;
 }
-.stage #overlay {
+.stage #overlay,
+.stage #analysisOverlay {
   pointer-events: none;
   z-index: 2;
+}
+.stage.analysis {
+  background: #070b10;
 }
 .hud {
   position: absolute;
@@ -132,17 +160,6 @@ body {
 .side section {
   padding: 1rem 1rem 0.85rem;
   border-bottom: 1px solid var(--line);
-}
-.err-banner {
-  margin: 0.65rem 0 0;
-  padding: 0.55rem 0.7rem;
-  border-radius: 8px;
-  border: 1px solid rgba(212, 83, 74, 0.45);
-  background: rgba(212, 83, 74, 0.12);
-  color: #ffb4ae;
-  font-size: 0.8rem;
-  line-height: 1.35;
-  white-space: pre-wrap;
 }
 .side h2 {
   margin: 0 0 0.65rem;

@@ -5,9 +5,13 @@ node_modules/
 *.key
 reports/*
 !reports/samples/
+!reports/data/
 reports/samples/*
+reports/data/*
 !reports/samples/.gitkeep
+!reports/data/.gitkeep
 !reports/STATUS_AUTOMACAO.md
+!reports/VALIDATION.md
 *.mp4
 *.jpg
 .DS_Store

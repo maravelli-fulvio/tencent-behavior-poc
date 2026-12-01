@@ -1,8 +1,7 @@
 #!/usr/bin/env node
 /**
- * Monitor Gustavo — CSS stream + TokenHub AI (pessoas/objetos/zona + resumo).
- * Captura de frame no servidor (ffmpeg) — caixas não dependem de canvas/CORS do browser.
- * Não toca GPU / render-video-pipeline.
+ * Monitor Gustavo — CSS stream + TokenHub AI + rastreador contínuo.
+ * Repo isolado: tencent-behavior-poc (não toca render-video-pipeline / GPU).
  */
 require("./scripts/load-env");
 const http = require("http");
@@ -10,14 +9,22 @@ const fs = require("fs");
 const path = require("path");
 const { spawn, spawnSync } = require("child_process");
 const { URL } = require("url");
+const {
+  TrackPool,
+  zoneHitsForPeople,
+  normalizeObjectLabel,
+  OBJECT_KEEP,
+} = require("./lib/tracker");
 
 const PORT = Number(process.env.PORT || process.env.BEHAVIOR_PORT || 8788);
 const HOST = process.env.HOST || "0.0.0.0";
 const ROOT = __dirname;
 const PUBLIC = path.join(ROOT, "public");
 const SAMPLES = path.join(ROOT, "reports", "samples");
+const DATA = path.join(ROOT, "config");
 const IS_RENDER = !!(process.env.RENDER || process.env.RENDER_SERVICE_ID);
 fs.mkdirSync(SAMPLES, { recursive: true });
+fs.mkdirSync(DATA, { recursive: true });
 
 const PLAY_HLS =
   process.env.BEHAVIOR_HLS ||
@@ -26,26 +33,74 @@ const PLAY_HLS_FALLBACK =
   process.env.BEHAVIOR_HLS_FALLBACK ||
   "http://33267.liveplay.myqcloud.com/live/noxtec-cam01.m3u8";
 
-// Porta de vidro ao fundo (frame madeira) — % do frame 16:9
+const CAMERA_ID = process.env.CAMERA_ID || "noxtec-cam01";
+
+// Porta de vidro inteira (topo→base, entre batentes) — sem invadir mesa/monitor
 const DEFAULT_ZONE = [
-  { x: 54, y: 4 },
-  { x: 69, y: 4 },
-  { x: 70, y: 40 },
-  { x: 53, y: 40 },
+  { x: 57, y: 2 },
+  { x: 68, y: 2 },
+  { x: 69, y: 50 },
+  { x: 56, y: 50 },
 ];
+
+const ZONE_FILE = path.join(DATA, `zone-${CAMERA_ID}.json`);
+
+function loadZone() {
+  try {
+    if (fs.existsSync(ZONE_FILE)) {
+      const j = JSON.parse(fs.readFileSync(ZONE_FILE, "utf8"));
+      if (Array.isArray(j.polygon) && j.polygon.length >= 3) return j.polygon;
+    }
+  } catch (_) {}
+  return DEFAULT_ZONE.map((p) => ({ ...p }));
+}
+
+function saveZone(poly) {
+  fs.writeFileSync(
+    ZONE_FILE,
+    JSON.stringify(
+      { cameraId: CAMERA_ID, polygon: poly, updatedAt: new Date().toISOString() },
+      null,
+      2
+    )
+  );
+}
+
+const peoplePool = new TrackPool("person", { maxMissed: 3, iouThreshold: 0.12 });
+const objectPool = new TrackPool("object", {
+  maxMissed: 5,
+  iouThreshold: 0.22,
+  stickyLabel: true,
+});
 
 const state = {
   monitoring: false,
   lastAnalysis: null,
   history: [],
+  events: [],
   stream: "unknown",
   playHls: PLAY_HLS,
   repubPid: null,
-  zone: DEFAULT_ZONE,
+  zone: loadZone(),
   analyzeTimer: null,
+  predictTimer: null,
   analyzeBusy: false,
   lastError: null,
-  intervalSec: Number(process.env.MONITOR_INTERVAL_SEC || 20),
+  intervalSec: Number(process.env.MONITOR_INTERVAL_SEC || 12),
+  frameSeq: 0,
+  lastFrame: null, // { id, capturedAt, jpeg, path }
+  metrics: {
+    firstBoxAt: null,
+    monitorStartedAt: null,
+    lastCaptureAt: null,
+    lastAnalyzeStartedAt: null,
+    lastAnalyzeFinishedAt: null,
+    lastLagMs: null,
+    trackHz: 10,
+  },
+  zoneLiveHit: false,
+  zoneLiveDetail: "",
+  allowExtraObjects: process.env.ALLOW_EXTRA_OBJECTS === "1",
 };
 
 function mime(p) {
@@ -135,7 +190,7 @@ function grabFrameJpeg(hlsUrl) {
       "-rw_timeout",
       "8000000",
       "-user_agent",
-      "Mozilla/5.0 (compatible; tencent-behavior-poc/1.0)",
+      "Mozilla/5.0 (compatible; tencent-behavior-poc/1.1)",
       "-i",
       hlsUrl,
       "-frames:v",
@@ -162,10 +217,7 @@ function grabFrameJpeg(hlsUrl) {
       }
       try {
         const buf = fs.readFileSync(out);
-        try {
-          fs.unlinkSync(out);
-        } catch (_) {}
-        resolve(buf);
+        resolve({ buf, path: out });
       } catch (e) {
         reject(e);
       }
@@ -173,7 +225,35 @@ function grabFrameJpeg(hlsUrl) {
   });
 }
 
-async function analyzeBase64(b64) {
+async function captureFrame() {
+  await checkStream();
+  if (!hasFfmpeg()) throw new Error("ffmpeg ausente no runtime");
+  const capturedAt = new Date().toISOString();
+  const capturedAtMs = Date.now();
+  const { buf, path: fpath } = await grabFrameJpeg(state.playHls || PLAY_HLS);
+  state.frameSeq += 1;
+  const id = `f${capturedAtMs}_${state.frameSeq}`;
+  const durable = path.join(SAMPLES, `${id}.jpg`);
+  try {
+    fs.renameSync(fpath, durable);
+  } catch (_) {
+    fs.copyFileSync(fpath, durable);
+    try {
+      fs.unlinkSync(fpath);
+    } catch (_) {}
+  }
+  state.lastFrame = {
+    id,
+    capturedAt,
+    capturedAtMs,
+    jpeg: buf,
+    path: durable,
+  };
+  state.metrics.lastCaptureAt = capturedAt;
+  return state.lastFrame;
+}
+
+async function callTokenHub(b64, zonePoly) {
   const key = process.env.TOKENHUB_API_KEY;
   if (!key) throw new Error("TOKENHUB_API_KEY ausente (defina no Render Environment)");
   const base = (
@@ -197,8 +277,8 @@ async function analyzeBase64(b64) {
               type: "text",
               text:
                 prompt.text +
-                "\nÁrea restrita (zona) em % da imagem (polígono): " +
-                JSON.stringify(state.zone),
+                "\nPolígono área restrita (porta) em %: " +
+                JSON.stringify(zonePoly),
             },
             {
               type: "image_url",
@@ -215,69 +295,144 @@ async function analyzeBase64(b64) {
     throw new Error(raw?.error?.message || JSON.stringify(raw).slice(0, 300));
   }
   const content = raw?.choices?.[0]?.message?.content || "";
-  const parsed = extractJson(content);
-  const det = normalizeDetections(parsed || { summary: content });
-  const row = {
+  return { model, promptId: prompt.id, content, parsed: extractJson(content) };
+}
+
+function refreshZoneLive() {
+  const people = peoplePool.list();
+  const hits = zoneHitsForPeople(people, state.zone);
+  const was = state.zoneLiveHit;
+  state.zoneLiveHit = hits.length > 0;
+  state.zoneLiveDetail = hits.length
+    ? hits
+        .map((h) => `${h.action || "pessoa"}#${h.trackId}`)
+        .join(", ")
+    : "";
+  if (state.zoneLiveHit && !was) {
+    pushZoneEvent(hits);
+  }
+}
+
+function pushZoneEvent(hits) {
+  const frame = state.lastAnalysis?.frame || state.lastFrame;
+  const ev = {
+    id: `ev_${Date.now()}`,
+    type: "zone_enter",
     ts: new Date().toISOString(),
-    model,
-    promptId: prompt.id,
-    answer: det.summary || content,
-    detections: det,
-    rawText: content,
+    detail: state.zoneLiveDetail,
+    people: hits.map((h) => ({
+      trackId: h.trackId,
+      action: h.action,
+      x: h.x,
+      y: h.y,
+    })),
+    frameId: frame?.id || null,
+    imageUrl: frame?.id ? `/api/frames/${frame.id}.jpg` : null,
+    summary: state.lastAnalysis?.detections?.summary || "",
   };
-  state.lastAnalysis = row;
-  state.lastError = null;
+  state.events.unshift(ev);
+  state.events = state.events.slice(0, 40);
   state.history.unshift({
-    ts: row.ts,
-    title: det.zoneHit ? "Zona + cena" : "Cena",
-    answer:
-      det.summary +
-      (det.zoneHit ? ` | ZONA: ${det.zoneDetail || "hit"}` : "") +
-      (det.events?.length ? ` | ${det.events.join("; ")}` : ""),
-    people: det.people.length,
-    objects: det.objects.length,
-    zoneHit: det.zoneHit,
+    ts: ev.ts,
+    title: "Zona: ENTRADA",
+    answer: `Entrada na porta — ${ev.detail}`,
+    people: hits.length,
+    objects: objectPool.list().length,
+    zoneHit: true,
+    frameId: ev.frameId,
+    imageUrl: ev.imageUrl,
+    eventId: ev.id,
   });
   state.history = state.history.slice(0, 40);
-  try {
-    fs.writeFileSync(
-      path.join(SAMPLES, `monitor_${Date.now()}.json`),
-      JSON.stringify(
-        {
-          ts: row.ts,
-          model,
-          summary: det.summary,
-          people: det.people.length,
-          objects: det.objects.length,
-          zoneHit: det.zoneHit,
-        },
-        null,
-        2
-      )
-    );
-  } catch (_) {}
-  return row;
 }
 
 async function analyzeLiveFrame(opts = {}) {
   const waitBusy = opts.waitBusy !== false;
-  const started = Date.now();
+  const startedWait = Date.now();
   while (state.analyzeBusy && waitBusy) {
-    if (Date.now() - started > 90000) {
+    if (Date.now() - startedWait > 90000) {
       throw new Error("análise anterior ainda em andamento");
     }
-    await new Promise((r) => setTimeout(r, 250));
+    await new Promise((r) => setTimeout(r, 200));
   }
   if (state.analyzeBusy) return state.lastAnalysis;
   state.analyzeBusy = true;
+  state.metrics.lastAnalyzeStartedAt = new Date().toISOString();
   try {
-    await checkStream();
-    if (!hasFfmpeg()) {
-      throw new Error("ffmpeg não encontrado no runtime — use a imagem Docker do POC");
+    const frame = await captureFrame();
+    const b64 = frame.jpeg.toString("base64");
+    const th = await callTokenHub(b64, state.zone);
+    const det = normalizeDetections(th.parsed || { summary: th.content });
+    if (!state.allowExtraObjects) {
+      det.objects = (det.objects || []).filter((o) =>
+        OBJECT_KEEP.has(normalizeObjectLabel(o.label))
+      );
     }
-    const jpeg = await grabFrameJpeg(state.playHls || PLAY_HLS);
-    const b64 = jpeg.toString("base64");
-    return await analyzeBase64(b64);
+    const finishedAt = new Date().toISOString();
+    const lagMs = Date.now() - frame.capturedAtMs;
+
+    peoplePool.ingest(det.people, { frameId: frame.id, now: Date.now() });
+    objectPool.ingest(det.objects, {
+      frameId: frame.id,
+      now: Date.now(),
+      allowExtraObjects: state.allowExtraObjects,
+    });
+    peoplePool.prune();
+    objectPool.prune();
+
+    const tracksPeople = peoplePool.list();
+    const tracksObjects = objectPool.list();
+    // zona geométrica (fonte da verdade ao vivo); VLM só ajuda no detalhe
+    const geoHits = zoneHitsForPeople(tracksPeople, state.zone);
+    det.zoneHit = geoHits.length > 0;
+    if (det.zoneHit && !det.zoneDetail) {
+      det.zoneDetail = geoHits.map((h) => h.action || "pessoa").join(", ");
+    }
+
+    const row = {
+      ts: finishedAt,
+      model: th.model,
+      promptId: th.promptId,
+      answer: det.summary || th.content,
+      detections: det,
+      rawText: th.content,
+      frame: {
+        id: frame.id,
+        capturedAt: frame.capturedAt,
+        imageUrl: `/api/frames/${frame.id}.jpg`,
+      },
+      lagMs,
+      tracksAtAnalysis: {
+        people: tracksPeople.length,
+        objects: tracksObjects.length,
+      },
+    };
+
+    state.lastAnalysis = row;
+    state.lastError = null;
+    state.metrics.lastAnalyzeFinishedAt = finishedAt;
+    state.metrics.lastLagMs = lagMs;
+    if (!state.metrics.firstBoxAt && (tracksPeople.length || tracksObjects.length)) {
+      state.metrics.firstBoxAt = finishedAt;
+    }
+
+    state.history.unshift({
+      ts: row.ts,
+      title: det.zoneHit ? "Zona + cena" : "Cena",
+      answer:
+        det.summary +
+        (det.zoneHit ? ` | ZONA: ${det.zoneDetail || "hit"}` : ""),
+      people: tracksPeople.length,
+      objects: tracksObjects.length,
+      zoneHit: det.zoneHit,
+      frameId: frame.id,
+      imageUrl: row.frame.imageUrl,
+      frameCapturedAt: frame.capturedAt,
+    });
+    state.history = state.history.slice(0, 40);
+
+    refreshZoneLive();
+    return row;
   } catch (e) {
     state.lastError = String(e.message || e);
     throw e;
@@ -361,30 +516,60 @@ async function proxyFetch(target) {
   const r = await fetch(target, {
     method: "GET",
     signal: AbortSignal.timeout(15000),
-    headers: { "User-Agent": "tencent-behavior-poc/1.0" },
+    headers: { "User-Agent": "tencent-behavior-poc/1.1" },
   });
   const buf = Buffer.from(await r.arrayBuffer());
   return { ok: r.ok, status: r.status, buf, ctype: r.headers.get("content-type") };
 }
 
+function tracksPayload() {
+  const now = Date.now();
+  const people = peoplePool.list(now);
+  const objects = objectPool.list(now);
+  refreshZoneLive();
+  return {
+    ts: new Date(now).toISOString(),
+    cameraId: CAMERA_ID,
+    people,
+    objects,
+    zone: state.zone,
+    zoneLiveHit: state.zoneLiveHit,
+    zoneLiveDetail: state.zoneLiveDetail,
+    counts: { people: people.length, objects: objects.length },
+    lastFrameId: state.lastAnalysis?.frame?.id || null,
+    trackHz: state.metrics.trackHz,
+  };
+}
+
 function startAnalyzeLoop(intervalSec) {
-  const sec = Math.max(10, Number(intervalSec) || state.intervalSec || 20);
+  const sec = Math.max(8, Number(intervalSec) || state.intervalSec || 12);
   state.intervalSec = sec;
   if (state.analyzeTimer) clearInterval(state.analyzeTimer);
+  if (state.predictTimer) clearInterval(state.predictTimer);
   state.monitoring = true;
+  state.metrics.monitorStartedAt =
+    state.metrics.monitorStartedAt || new Date().toISOString();
+
   const tick = () => {
-    analyzeLiveFrame().catch((e) => {
-      console.error("[analyze]", e.message || e);
-    });
+    analyzeLiveFrame().catch((e) => console.error("[analyze]", e.message || e));
   };
   tick();
   state.analyzeTimer = setInterval(tick, sec * 1000);
+
+  // tick de predição / poda (rastreador contínuo no servidor)
+  state.predictTimer = setInterval(() => {
+    peoplePool.prune();
+    objectPool.prune();
+    refreshZoneLive();
+  }, Math.round(1000 / state.metrics.trackHz));
 }
 
 function stopAnalyzeLoop() {
   state.monitoring = false;
   if (state.analyzeTimer) clearInterval(state.analyzeTimer);
+  if (state.predictTimer) clearInterval(state.predictTimer);
   state.analyzeTimer = null;
+  state.predictTimer = null;
 }
 
 function json(res, code, obj) {
@@ -421,25 +606,61 @@ const server = http.createServer(async (req, res) => {
         stream: state.stream,
         monitoring: state.monitoring,
         ffmpeg: hasFfmpeg(),
+        cameraId: CAMERA_ID,
       });
+    }
+
+    if (req.method === "GET" && p === "/api/tracks") {
+      return json(res, 200, tracksPayload());
     }
 
     if (req.method === "GET" && p === "/api/status") {
       await checkStream();
+      const tracks = tracksPayload();
+      const panelNow = new Date().toISOString();
       return json(res, 200, {
         stream: state.stream,
         playHls: clientPlayUrl(req),
         sourceHls: state.playHls || PLAY_HLS,
+        cameraId: CAMERA_ID,
         monitoring: state.monitoring,
         intervalSec: state.intervalSec,
+        analyzeBusy: state.analyzeBusy,
         lastAnalysis: state.lastAnalysis,
         lastError: state.lastError,
         history: state.history.slice(0, 12),
+        events: state.events.slice(0, 12),
         zone: state.zone,
+        zoneLiveHit: state.zoneLiveHit,
+        zoneLiveDetail: state.zoneLiveDetail,
+        tracks,
         model: process.env.TOKENHUB_VISION_MODEL || "hy4-flash",
+        panelNow,
+        metrics: {
+          ...state.metrics,
+          timeToFirstBoxMs:
+            state.metrics.firstBoxAt && state.metrics.monitorStartedAt
+              ? new Date(state.metrics.firstBoxAt) -
+                new Date(state.metrics.monitorStartedAt)
+              : null,
+        },
         stack:
-          "Tencent CSS + TokenHub VLM (cloud). Frame via ffmpeg no servidor. ISS device/VL ainda bloqueado na conta.",
+          "CSS (vídeo) + TokenHub VLM (comportamento) + rastreador IoU/velocidade entre ciclos. ISS/TWeSee empacotado ainda bloqueado.",
       });
+    }
+
+    if (req.method === "GET" && p.startsWith("/api/frames/")) {
+      const name = path.basename(p);
+      const file = path.join(SAMPLES, name);
+      if (!file.startsWith(SAMPLES) || !fs.existsSync(file)) {
+        res.writeHead(404);
+        return res.end("not found");
+      }
+      res.writeHead(200, {
+        "Content-Type": "image/jpeg",
+        "Cache-Control": "no-store",
+      });
+      return fs.createReadStream(file).pipe(res);
     }
 
     if (req.method === "GET" && p === "/api/hls/master.m3u8") {
@@ -485,7 +706,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === "GET" && p === "/api/zone") {
-      return json(res, 200, { polygon: state.zone });
+      return json(res, 200, { cameraId: CAMERA_ID, polygon: state.zone });
     }
 
     if (req.method === "PUT" && p === "/api/zone") {
@@ -495,8 +716,9 @@ const server = http.createServer(async (req, res) => {
           x: Number(pt.x),
           y: Number(pt.y),
         }));
+        saveZone(state.zone);
       }
-      return json(res, 200, { polygon: state.zone });
+      return json(res, 200, { cameraId: CAMERA_ID, polygon: state.zone });
     }
 
     if (req.method === "POST" && p === "/api/monitor/start") {
@@ -518,17 +740,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === "POST" && p === "/api/analyze") {
-      const raw = JSON.parse((await readBody(req)).toString("utf8") || "{}");
-      let b64 = String(raw.imageBase64 || "").replace(
-        /^data:image\/\w+;base64,/,
-        ""
-      );
-      let row;
-      if (b64 && b64.length >= 100) {
-        row = await analyzeBase64(b64);
-      } else {
-        row = await analyzeLiveFrame();
-      }
+      const row = await analyzeLiveFrame({ waitBusy: true });
       return json(res, 200, row);
     }
 
@@ -558,7 +770,7 @@ checkStream().finally(() => {
     console.log(`Behavior monitor: http://${HOST}:${PORT}`);
     if (process.env.AUTO_MONITOR === "1" || IS_RENDER) {
       startAnalyzeLoop(state.intervalSec);
-      console.log("AUTO_MONITOR on — analisando frames no servidor");
+      console.log("AUTO_MONITOR on");
     }
     if (!IS_RENDER && process.env.OPEN_BROWSER !== "0") {
       try {

@@ -3,13 +3,23 @@
   const video = $("video");
   const overlay = $("overlay");
   const octx = overlay.getContext("2d");
+  const analysisImg = $("analysisImg");
+  const analysisOverlay = $("analysisOverlay");
+  const actx = analysisOverlay.getContext("2d");
 
   let hls;
   let busy = false;
   let playUrl = "";
   let zone = [];
-  let lastDet = null;
+  let tracks = { people: [], objects: [], zoneLiveHit: false };
+  let lastAnalysis = null;
   let started = false;
+  let hasFirstBox = false;
+  let trackPollMs = 100;
+  let lastTrackPaint = 0;
+  let paintCount = 0;
+  let paintWindowStart = performance.now();
+  let measuredTrackHz = 0;
 
   const COLORS = {
     pessoa: "#3b82f6",
@@ -27,113 +37,137 @@
     const d = new Date();
     const pad = (n) => String(n).padStart(2, "0");
     $("clockChip").textContent =
-      `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ` +
+      `Painel ${pad(d.getDate())}/${pad(d.getMonth() + 1)} ` +
       `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
   }
   setInterval(tickClock, 1000);
   tickClock();
 
-  function syncOverlaySize() {
-    const r = video.getBoundingClientRect();
+  function syncCanvas(canvas, el) {
+    const r = el.getBoundingClientRect();
     const w = Math.max(1, Math.floor(r.width));
     const h = Math.max(1, Math.floor(r.height));
-    if (overlay.width !== w || overlay.height !== h) {
-      overlay.width = w;
-      overlay.height = h;
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
     }
   }
 
-  // object-fit: contain → % da AI é do frame, não da área preta (letterbox)
-  function contentRect() {
-    const elW = overlay.width;
-    const elH = overlay.height;
-    const vw = video.videoWidth || 0;
-    const vh = video.videoHeight || 0;
-    if (!vw || !vh) {
-      return { left: 0, top: 0, w: elW, h: elH };
-    }
+  function contentRect(mediaEl, canvas) {
+    const elW = canvas.width;
+    const elH = canvas.height;
+    const vw = mediaEl.videoWidth || mediaEl.naturalWidth || 0;
+    const vh = mediaEl.videoHeight || mediaEl.naturalHeight || 0;
+    if (!vw || !vh) return { left: 0, top: 0, w: elW, h: elH };
     const scale = Math.min(elW / vw, elH / vh);
     const w = vw * scale;
     const h = vh * scale;
+    return { left: (elW - w) / 2, top: (elH - h) / 2, w, h };
+  }
+
+  function pctToCanvas(pt, rect) {
     return {
-      left: (elW - w) / 2,
-      top: (elH - h) / 2,
-      w,
-      h,
+      x: rect.left + (Number(pt.x) / 100) * rect.w,
+      y: rect.top + (Number(pt.y) / 100) * rect.h,
+      w: ((Number(pt.w) || 0) / 100) * rect.w,
+      h: ((Number(pt.h) || 0) / 100) * rect.h,
     };
   }
 
-  function pctToCanvas(pt) {
-    const r = contentRect();
-    return {
-      x: r.left + (Number(pt.x) / 100) * r.w,
-      y: r.top + (Number(pt.y) / 100) * r.h,
-      w: ((Number(pt.w) || 0) / 100) * r.w,
-      h: ((Number(pt.h) || 0) / 100) * r.h,
-    };
-  }
-
-  function drawBox(box, color, label) {
-    const p = pctToCanvas(box);
+  function drawBox(ctx, rect, box, color, label) {
+    const p = pctToCanvas(box, rect);
     if (p.w < 2 || p.h < 2) return;
-    octx.strokeStyle = color;
-    octx.lineWidth = 2;
-    octx.strokeRect(p.x, p.y, p.w, p.h);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(p.x, p.y, p.w, p.h);
     const tag = label || box.label || "";
-    if (tag) {
-      octx.font = "12px IBM Plex Sans, sans-serif";
-      const tw = octx.measureText(tag).width + 8;
-      const ty = Math.max(rTopSafe(p.y), p.y - 18);
-      octx.fillStyle = color;
-      octx.fillRect(p.x, ty, tw, 18);
-      octx.fillStyle = "#fff";
-      octx.fillText(tag, p.x + 4, ty + 13);
-    }
+    if (!tag) return;
+    ctx.font = "12px IBM Plex Sans, sans-serif";
+    const tw = ctx.measureText(tag).width + 8;
+    const ty = Math.max(rect.top, p.y - 18);
+    ctx.fillStyle = color;
+    ctx.fillRect(p.x, ty, tw, 18);
+    ctx.fillStyle = "#fff";
+    ctx.fillText(tag, p.x + 4, ty + 13);
   }
 
-  function rTopSafe(y) {
-    return Math.max(contentRect().top, y - 18);
-  }
-
-  function drawZone(poly, hit) {
+  function drawZone(ctx, rect, poly, hit) {
     if (!poly || poly.length < 3) return;
-    octx.beginPath();
+    ctx.beginPath();
     poly.forEach((pt, i) => {
-      const p = pctToCanvas(pt);
-      if (i === 0) octx.moveTo(p.x, p.y);
-      else octx.lineTo(p.x, p.y);
+      const p = pctToCanvas(pt, rect);
+      if (i === 0) ctx.moveTo(p.x, p.y);
+      else ctx.lineTo(p.x, p.y);
     });
-    octx.closePath();
-    octx.setLineDash([6, 4]);
-    octx.strokeStyle = COLORS.zona;
-    octx.lineWidth = hit ? 3 : 2;
-    octx.stroke();
-    octx.setLineDash([]);
+    ctx.closePath();
+    ctx.setLineDash([6, 4]);
+    ctx.strokeStyle = COLORS.zona;
+    ctx.lineWidth = hit ? 3 : 2;
+    ctx.stroke();
+    ctx.setLineDash([]);
     if (hit) {
-      octx.fillStyle = "rgba(231, 76, 60, 0.18)";
-      octx.fill();
+      ctx.fillStyle = "rgba(231, 76, 60, 0.18)";
+      ctx.fill();
     }
-    // rótulo na porta
-    const a = pctToCanvas(poly[0]);
-    octx.font = "11px IBM Plex Sans, sans-serif";
-    octx.fillStyle = COLORS.zona;
-    octx.fillText("área restrita · porta", a.x + 4, a.y + 14);
+    const a = pctToCanvas(poly[0], rect);
+    ctx.font = "11px IBM Plex Sans, sans-serif";
+    ctx.fillStyle = COLORS.zona;
+    ctx.fillText(hit ? "porta · HIT" : "área restrita · porta", a.x + 4, a.y + 14);
   }
 
-  function paint() {
-    syncOverlaySize();
+  function paintLiveFixed() {
+    syncCanvas(overlay, video);
+    const rect = contentRect(video, overlay);
     octx.clearRect(0, 0, overlay.width, overlay.height);
-    drawZone(zone, !!(lastDet && lastDet.zoneHit));
-    if (!lastDet) return;
-    (lastDet.objects || []).forEach((o) =>
-      drawBox(o, COLORS.objeto, o.label || "objeto")
+    drawZone(octx, rect, zone, !!tracks.zoneLiveHit);
+
+    if (!hasFirstBox) {
+      paintCount++;
+      return;
+    }
+
+    (tracks.objects || []).forEach((o) =>
+      drawBox(octx, rect, o, COLORS.objeto, o.label || "objeto")
     );
-    (lastDet.people || []).forEach((p) => {
+    (tracks.people || []).forEach((p) => {
+      const lab = p.action
+        ? `pessoa · ${p.action}`
+        : `pessoa #${p.trackId || ""}`;
+      drawBox(octx, rect, p, COLORS.pessoa, lab);
+    });
+
+    paintCount++;
+    const elapsed = performance.now() - paintWindowStart;
+    if (elapsed >= 1000) {
+      measuredTrackHz = Math.round((paintCount * 1000) / elapsed);
+      paintCount = 0;
+      paintWindowStart = performance.now();
+    }
+  }
+
+  function paintAnalysis() {
+    syncCanvas(analysisOverlay, analysisImg);
+    const rect = contentRect(analysisImg, analysisOverlay);
+    actx.clearRect(0, 0, analysisOverlay.width, analysisOverlay.height);
+    if (!lastAnalysis?.detections) return;
+    drawZone(actx, rect, zone, !!lastAnalysis.detections.zoneHit);
+    const det = lastAnalysis.detections;
+    (det.objects || []).forEach((o) =>
+      drawBox(actx, rect, o, COLORS.objeto, o.label || "objeto")
+    );
+    (det.people || []).forEach((p) => {
       const lab = p.action ? `pessoa · ${p.action}` : "pessoa";
-      drawBox(p, COLORS.pessoa, lab);
+      drawBox(actx, rect, p, COLORS.pessoa, lab);
     });
   }
-  setInterval(paint, 80);
+
+  // remove broken paintLive - use only fixed
+  function paintLoop() {
+    paintLiveFixed();
+    paintAnalysis();
+    requestAnimationFrame(paintLoop);
+  }
+  requestAnimationFrame(paintLoop);
 
   function attachHls(url) {
     if (!url || url === playUrl) return;
@@ -143,13 +177,7 @@
       hls = null;
     }
     if (window.Hls && Hls.isSupported()) {
-      hls = new Hls({
-        enableWorker: true,
-        lowLatencyMode: true,
-        xhrSetup: (xhr) => {
-          xhr.withCredentials = false;
-        },
-      });
+      hls = new Hls({ enableWorker: true, lowLatencyMode: true });
       hls.loadSource(url);
       hls.attachMedia(video);
       hls.on(Hls.Events.MANIFEST_PARSED, () => video.play().catch(() => {}));
@@ -165,6 +193,16 @@
     }
   }
 
+  function showCaption(el, text, empty) {
+    if (!text) {
+      el.classList.add("empty");
+      el.textContent = empty || "Aguardando primeira análise";
+      return;
+    }
+    el.classList.remove("empty");
+    el.textContent = text;
+  }
+
   function renderFeed(history) {
     const feed = $("feed");
     feed.innerHTML = "";
@@ -173,41 +211,91 @@
       const t = document.createElement("div");
       t.className = "t";
       const zh = row.zoneHit ? " · ZONA" : "";
-      t.textContent = `${new Date(row.ts).toLocaleTimeString("pt-BR")} · ${row.people || 0}p / ${row.objects || 0}obj${zh}`;
+      const frameT = row.frameCapturedAt
+        ? ` · frame ${new Date(row.frameCapturedAt).toLocaleTimeString("pt-BR")}`
+        : "";
+      t.textContent = `${new Date(row.ts).toLocaleTimeString("pt-BR")}${frameT} · ${row.people || 0}p / ${row.objects || 0}obj${zh}`;
       const a = document.createElement("div");
       a.className = "a";
       a.textContent = row.answer;
       li.appendChild(t);
       li.appendChild(a);
+      if (row.imageUrl) {
+        const img = document.createElement("img");
+        img.src = row.imageUrl;
+        img.alt = "evento";
+        img.style.cssText =
+          "display:block;width:100%;max-height:120px;object-fit:cover;margin-top:0.4rem;border-radius:6px";
+        li.appendChild(img);
+      }
       feed.appendChild(li);
     });
   }
 
-  function showCaption(text) {
-    const el = $("caption");
-    if (!text) {
-      el.classList.add("empty");
-      el.textContent = "Aguardando análise…";
-      return;
+  function applyAnalysis(row) {
+    if (!row) return;
+    lastAnalysis = row;
+    const det = row.detections || {};
+    if ((det.people && det.people.length) || (det.objects && det.objects.length)) {
+      hasFirstBox = true;
     }
-    el.classList.remove("empty");
-    el.textContent = text;
+    if (row.frame?.imageUrl) {
+      analysisImg.hidden = false;
+      if (analysisImg.src.indexOf(row.frame.id) === -1) {
+        analysisImg.onload = () => paintAnalysis();
+        analysisImg.src = row.frame.imageUrl + "?t=" + encodeURIComponent(row.frame.id);
+      }
+      $("frameIdChip").textContent = `ID: ${row.frame.id}`;
+      $("frameTimeChip").textContent = `Frame ${new Date(
+        row.frame.capturedAt
+      ).toLocaleTimeString("pt-BR")}`;
+    }
+    const lag =
+      row.lagMs != null ? `Lag captura→AI: ${Math.round(row.lagMs)} ms` : "";
+    showCaption(
+      $("analysisCaption"),
+      [
+        det.summary || row.answer || "",
+        det.zoneHit ? `Zona no frame: HIT (${det.zoneDetail || ""})` : "Zona no frame: livre",
+        lag,
+      ]
+        .filter(Boolean)
+        .join("\n")
+    );
+    if (row.lagMs != null) {
+      $("lagChip").textContent = `Lag AI: ${Math.round(row.lagMs)}ms`;
+    }
   }
 
-  function applyDetections(det, summaryExtra) {
-    if (!det) return;
-    lastDet = det;
-    $("countChip").textContent = `${det.people.length} pessoa · ${det.objects.length} obj`;
-    showCaption(
-      (det.summary || summaryExtra || "") +
-        (det.zoneHit ? `\nZONA: ${det.zoneDetail || "hit"}` : "")
-    );
-    setPill(
-      $("pillZone"),
-      det.zoneHit ? "warn" : "on",
-      det.zoneHit ? "Zona: HIT" : "Zona: livre"
-    );
-    paint();
+  async function pollTracks() {
+    try {
+      const r = await fetch("/api/tracks");
+      const t = await r.json();
+      tracks = t;
+      zone = t.zone || zone;
+      const nP = t.counts?.people || 0;
+      const nO = t.counts?.objects || 0;
+      if (nP || nO) hasFirstBox = true;
+      $("countChip").textContent = hasFirstBox
+        ? `${nP} pessoa · ${nO} obj · ${measuredTrackHz || "—"} Hz`
+        : "Aguardando primeira análise";
+      setPill(
+        $("pillZone"),
+        t.zoneLiveHit ? "warn" : "on",
+        t.zoneLiveHit
+          ? `Zona ao vivo: HIT (${t.zoneLiveDetail || ""})`
+          : "Zona ao vivo: livre"
+      );
+      showCaption(
+        $("caption"),
+        hasFirstBox
+          ? t.zoneLiveHit
+            ? `Ao vivo · porta HIT: ${t.zoneLiveDetail || ""}`
+            : "Ao vivo · porta livre (histórico de eventos na lateral)"
+          : null,
+        "Aguardando primeira análise"
+      );
+    } catch (_) {}
   }
 
   async function refreshStatus() {
@@ -217,25 +305,44 @@
     $("statusPill").classList.toggle("on", active);
     $("statusText").textContent = active
       ? `Ao vivo · ${s.model}`
-      : "Stream off — republicando…";
+      : "Stream off";
     $("streamChip").textContent = `Stream: ${s.stream}`;
     setPill($("pillStream"), active ? "on" : "warn", `Stream: ${s.stream}`);
     if (Array.isArray(s.zone)) zone = s.zone;
     if (s.playHls) attachHls(s.playHls);
+    if (s.tracks) tracks = s.tracks;
+
     if (s.monitoring) {
       $("btnStart").disabled = true;
       $("btnStop").disabled = false;
       $("aiChip").textContent = s.analyzeBusy ? "AI: analisando…" : "AI: ativa";
-      setPill($("pillAi"), "on", "Análise: ativa (servidor)");
+      setPill(
+        $("pillAi"),
+        s.analyzeBusy ? "warn" : "on",
+        s.analyzeBusy ? "Análise: TokenHub…" : "Análise: ativa"
+      );
     }
+
     if (s.lastError) {
       $("aiChip").textContent = "AI: erro";
       setPill($("pillAi"), "off", "Análise: erro");
-      if (!s.lastAnalysis) showCaption("Erro: " + s.lastError);
+      if (!s.lastAnalysis) {
+        showCaption($("caption"), "Erro: " + s.lastError);
+      }
     }
-    if (s.lastAnalysis?.detections) {
-      applyDetections(s.lastAnalysis.detections);
-    }
+
+    if (s.lastAnalysis) applyAnalysis(s.lastAnalysis);
+
+    const m = s.metrics || {};
+    $("metricsNote").textContent =
+      `TokenHub a cada ${s.intervalSec}s · rastreador ~${m.trackHz || 10} Hz no servidor · ` +
+      `paint ~${measuredTrackHz || "—"} Hz · ` +
+      (m.timeToFirstBoxMs != null
+        ? `1ª caixa em ${(m.timeToFirstBoxMs / 1000).toFixed(1)}s · `
+        : "1ª caixa: aguardando · ") +
+      (m.lastLagMs != null ? `último lag ${Math.round(m.lastLagMs)}ms. ` : "") +
+      "OSD da câmera no vídeo pode diferir do relógio do painel (NTP/embedding).";
+
     renderFeed(s.history);
     return s;
   }
@@ -243,12 +350,9 @@
   async function analyzeOnce() {
     if (busy) return;
     busy = true;
-    $("aiChip").textContent = "AI: analisando…";
-    setPill($("pillAi"), "warn", "Análise: rodando");
     $("btnOnce").disabled = true;
-    showCaption("Analisando frame no servidor (TokenHub)…");
+    showCaption($("caption"), "Analisando frame (TokenHub)…");
     try {
-      // Sem canvas do browser — servidor puxa frame via ffmpeg (evita CORS/taint)
       const r = await fetch("/api/analyze", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -256,24 +360,13 @@
       });
       const row = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(row.error || `HTTP ${r.status}`);
-      if (!row || !row.detections) {
-        throw new Error(
-          (row && row.error) || "análise vazia — tente de novo em alguns segundos"
-        );
-      }
-      applyDetections(row.detections);
+      if (!row || !row.detections) throw new Error("análise vazia");
+      applyAnalysis(row);
       await refreshStatus();
-      $("aiChip").textContent = "AI: ok";
-      setPill($("pillAi"), "on", "Análise: ok");
+      await pollTracks();
     } catch (e) {
-      const msg = String(e.message || e);
-      $("aiChip").textContent = "AI: erro";
+      showCaption($("caption"), "Erro: " + (e.message || e));
       setPill($("pillAi"), "off", "Análise: erro");
-      showCaption(
-        msg.includes("TOKENHUB_API_KEY")
-          ? "Falta TOKENHUB_API_KEY no Render → Environment. Sem a chave a AI não roda e as caixas não aparecem."
-          : "Erro: " + msg
-      );
     } finally {
       busy = false;
       $("btnOnce").disabled = false;
@@ -281,8 +374,7 @@
   }
 
   async function startMonitor() {
-    const intervalSec = Number($("intervalSec").value || 20);
-    showCaption("Monitoramento ligado — aguardando 1ª análise TokenHub…");
+    const intervalSec = Number($("intervalSec").value || 12);
     const r = await fetch("/api/monitor/start", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -290,14 +382,13 @@
     });
     const body = await r.json().catch(() => ({}));
     if (!r.ok) {
-      showCaption("Erro ao iniciar: " + (body.error || r.status));
+      showCaption($("caption"), "Erro ao iniciar: " + (body.error || r.status));
       return;
     }
     $("btnStart").disabled = true;
     $("btnStop").disabled = false;
     started = true;
     await refreshStatus();
-    await analyzeOnce();
   }
 
   async function stopMonitor() {
@@ -312,16 +403,19 @@
   $("btnStart").addEventListener("click", () => startMonitor());
   $("btnStop").addEventListener("click", () => stopMonitor());
   $("btnOnce").addEventListener("click", () => analyzeOnce());
-  window.addEventListener("resize", paint);
+  window.addEventListener("resize", () => {
+    paintLiveFixed();
+    paintAnalysis();
+  });
 
   refreshStatus()
     .then(async (s) => {
-      if (!s.monitoring && !started) {
-        await startMonitor();
-      }
+      if (!s.monitoring && !started) await startMonitor();
     })
     .catch((e) => {
       $("statusText").textContent = "Falha: " + e.message;
     });
-  setInterval(refreshStatus, 3000);
+
+  setInterval(refreshStatus, 4000);
+  setInterval(pollTracks, trackPollMs);
 })();
