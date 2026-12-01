@@ -834,7 +834,7 @@ const server = http.createServer(async (req, res) => {
         panelNow,
         metrics: metricsPayload(),
         stack:
-          "CSS + TokenHub hy4-flash (frame 960px, fila 3) + tracks (objetos estáticos) + porta Copa = DOOR_CEILING_ZONE YOLO.",
+          "CSS + TokenHub hy4-flash (frame 960px, fila≥4) + tracks (objetos estáticos) + porta Copa = DOOR_CEILING_ZONE YOLO.",
       });
     }
 
