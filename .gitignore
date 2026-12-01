@@ -3,8 +3,13 @@ node_modules/
 .env.local
 *.pem
 *.key
+reports/*
+!reports/samples/
 reports/samples/*
 !reports/samples/.gitkeep
-reports/*.mp4
-reports/*.jpg
+!reports/STATUS_AUTOMACAO.md
+*.mp4
+*.jpg
 .DS_Store
+.DS_Store?
+*.log

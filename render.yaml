@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: tencent-behavior-poc
+    runtime: docker
+    plan: starter
+    region: oregon
+    healthCheckPath: /api/health
+    envVars:
+      - key: AUTO_MONITOR
+        value: "1"
+      - key: SKIP_REPUB
+        value: "1"
+      - key: MONITOR_INTERVAL_SEC
+        value: "20"
+      - key: TOKENHUB_BASE_URL
+        value: https://tokenhub.tencentcloudmaas.com
+      - key: TOKENHUB_VISION_MODEL
+        value: hy4-flash
+      - key: BEHAVIOR_HLS
+        value: http://33267.liveplay.myqcloud.com/live/noxtec-behavior-poc.m3u8
+      - key: BEHAVIOR_HLS_FALLBACK
+        value: http://33267.liveplay.myqcloud.com/live/noxtec-cam01.m3u8
+      - key: TOKENHUB_API_KEY
+        sync: false

@@ -19,15 +19,16 @@
 
 ## 2. ISS — device
 
-- [ ] Abrir [console ISS](https://console.cloud.tencent.com/iss)
-- [ ] Criar organização
-- [ ] Add device: protocolo **RTMP**, tipo **IPC**
-- [ ] Copiar URL de push gerada pelo ISS **ou** configurar ingest a partir do CSS (conforme console)
+- [x] Organização `NoxtecBehaviorPOC` (**1029**) via API `ap-singapore`
+- [ ] **Bloqueio:** domínio com NS válido → CNAME push → AddDomain DomainType=1 (+ Cert)
+- [ ] Depois: Add device RTMP IPC (API `AddUserDevice` ou console)
 - [ ] Confirmar preview ao vivo no ISS
+- [ ] Opcional: `npm run iss:bootstrap` para revalidar
 
 ## 3. Visual understanding
 
-- [ ] Ativar análise / prompt nos trechos ou schedule
+- [ ] **Bloqueio conta:** VL `UnsupportedRegion` nesta conta — pedir AE
+- [ ] Alternativa rápida: TokenHub `hy-vision-2.0-instruct` + `TOKENHUB_API_KEY` nos frames do CSS POC
 - [ ] Usar prompts de `prompts/behavior-pt.json`
 - [ ] Salvar 5 saídas em `reports/samples/`
 

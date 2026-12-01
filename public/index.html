@@ -5,49 +5,48 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <title>Tencent Behavior POC</title>
   <style>
-    :root { --bg:#0f1419; --card:#1a2332; --fg:#e7eef7; --muted:#8b9bb4; --accent:#2b6cb0; }
-    * { box-sizing: border-box; }
-    body { margin:0; font-family: "IBM Plex Sans", system-ui, sans-serif; background:var(--bg); color:var(--fg); }
-    main { max-width: 920px; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
-    h1 { font-size: 1.6rem; margin: 0 0 .35rem; }
-    .sub { color: var(--muted); margin-bottom: 1.5rem; }
-    .card { background: var(--card); border-radius: 12px; padding: 1.1rem 1.25rem; margin-bottom: 1rem; }
-    .card h2 { font-size: 1rem; margin: 0 0 .6rem; }
-    .warn { border-left: 4px solid #c05621; }
-    .ok { border-left: 4px solid #2f855a; }
-    a { color: #63b3ed; }
-    code { background: #0b1016; padding: .15rem .4rem; border-radius: 4px; font-size: .9em; }
-    ol { margin: .4rem 0 0; padding-left: 1.2rem; color: var(--muted); }
-    li { margin: .35rem 0; }
+    :root { --bg:#101820; --fg:#eef3f8; --muted:#9aabbd; --card:#1a2633; --ok:#3d8b6e; --warn:#c0783a; }
+    body { margin:0; font-family:"Source Serif 4", Georgia, serif; background:radial-gradient(1200px 600px at 10% -10%, #1e3348, var(--bg)); color:var(--fg); }
+    main { max-width:720px; margin:0 auto; padding:2.5rem 1.25rem 4rem; }
+    h1 { font-size:2rem; margin:0 0 .4rem; letter-spacing:-.02em; }
+    .sub { color:var(--muted); margin:0 0 1.75rem; font-size:1.05rem; }
+    .card { background:var(--card); padding:1.15rem 1.25rem; margin:0 0 1rem; border-left:4px solid var(--ok); }
+    .card.warn { border-left-color:var(--warn); }
+    h2 { margin:0 0 .55rem; font-size:1.05rem; font-family:ui-sans-serif, system-ui, sans-serif; }
+    ol { margin:.3rem 0 0; padding-left:1.2rem; color:var(--muted); }
+    li { margin:.4rem 0; }
+    code { font-family:ui-monospace, SFMono-Regular, Menlo, monospace; background:#0c1218; padding:.12rem .35rem; font-size:.88em; }
+    a { color:#7eb6e8; }
   </style>
 </head>
 <body>
   <main>
-    <h1>Tencent Behavior POC</h1>
-    <p class="sub">Lab paralelo para Gustavo — comportamento via câmera (ISS / TWeSee). GPU Noxtec intocada.</p>
+    <h1>Behavior POC</h1>
+    <p class="sub">Mesmo padrão do mercado: vídeo → frame → VLM. Sem ISS. GPU Noxtec intocada.</p>
 
-    <section class="card warn">
-      <h2>Isolamento</h2>
-      <p>Não reiniciar GPU Live · não editar <code>render-video-pipeline</code> · stream CSS: <code>noxtec-behavior-poc</code>.</p>
+    <section class="card">
+      <h2>Para funcionar (1 chave)</h2>
+      <ol>
+        <li>Crie key: <a href="https://console.cloud.tencent.com/tokenhub/apikey" target="_blank" rel="noreferrer">TokenHub API Key</a></li>
+        <li>No <code>.env</code>: <code>TOKENHUB_API_KEY=...</code></li>
+        <li><code>npm run behavior:once</code></li>
+      </ol>
     </section>
 
-    <section class="card ok">
-      <h2>Passos</h2>
+    <section class="card warn">
+      <h2>Ver o vídeo</h2>
       <ol>
-        <li><code>cp .env.example .env</code> e preencher secrets</li>
-        <li><code>npm install && npm run probe</code></li>
-        <li><code>npm run css:urls</code> → push OBS no stream POC</li>
-        <li>Console ISS → device RTMP → prompts em <code>prompts/behavior-pt.json</code></li>
-        <li>Preencher <code>docs/COMPARATIVO_GUSTAVO.md</code></li>
+        <li><code>npm run css:repub</code> se precisar</li>
+        <li>Abrir HLS: <code>http://33267.liveplay.myqcloud.com/live/noxtec-behavior-poc.m3u8</code></li>
       </ol>
     </section>
 
     <section class="card">
-      <h2>Links</h2>
-      <p>
-        <a href="https://cloud.tencent.com/product/iss" target="_blank" rel="noopener">ISS</a> ·
-        <a href="https://cloud.tencent.com/document/product/1081/131558" target="_blank" rel="noopener">TWeSee</a> ·
-        <a href="https://cloud.tencent.com/product/iot-video-industry" target="_blank" rel="noopener">IoT Video</a>
+      <h2>Por quê não ISS agora</h2>
+      <p style="color:var(--muted);margin:0;font-family:ui-sans-serif,system-ui,sans-serif;font-size:.95rem;line-height:1.45">
+        ISS nesta conta exige domínio com CNAME válido + VL liberado na região.
+        No mercado o MVP pula o empacotador e chama o VLM direto — ver
+        <code>docs/COMO_O_MERCADO_FAZ.md</code>.
       </p>
     </section>
   </main>

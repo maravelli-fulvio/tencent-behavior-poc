@@ -4,8 +4,14 @@
   "private": true,
   "description": "POC paralelo: Tencent ISS/TWeSee para comportamento via câmera (sem tocar Noxtec GPU)",
   "scripts": {
+    "start": "node server.js",
+    "monitor": "AUTO_MONITOR=1 node server.js",
     "probe": "node scripts/probe-tencent.js",
     "css:urls": "node scripts/css-urls.js",
+    "css:repub": "bash scripts/css-repub.sh",
+    "iss:bootstrap": "node scripts/iss-bootstrap.js",
+    "tokenhub:sample": "node scripts/tokenhub-sample.js",
+    "behavior:once": "node scripts/behavior-once.js",
     "prompts:list": "node scripts/list-prompts.js",
     "report:stub": "node scripts/write-sample-stub.js"
   },

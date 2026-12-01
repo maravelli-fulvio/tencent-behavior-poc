@@ -1,18 +1,23 @@
 # Comparativo para Gustavo
 
-| Pergunta de negócio | Noxtec Live (YOLO hoje) | ISS / TWeSee (este POC) | Resultado |
-|---------------------|-------------------------|-------------------------|-----------|
-| Tem pessoa na cena? | Caixa + track | Evento / resumo | ⬜ |
-| Entrou / saiu da zona porta? | Zona pé + hit | Prompt / evento | ⬜ |
-| O que a pessoa fez? | Não (só bbox) | Resumo NL | ⬜ |
-| Buscar “ontem na porta” | Não | Busca NL | ⬜ |
-| Fluxo / heatmap / trajeto | Limitado | YouMall / ISS retail | ⬜ |
-| Privacidade / LGPD | Já no radar | Face/ID: avaliar | ⬜ |
+| Pergunta de negócio | Noxtec Live (YOLO hoje) | Este POC (CSS + TokenHub Tencent) | ISS/TWeSee produto |
+|---------------------|-------------------------|-----------------------------------|--------------------|
+| Tem pessoa na cena? | Caixa + track | Caixa + label (VLM) | Bloqueado (device) |
+| Objetos | Caixa | Caixa monitor/notebook/cadeira | Bloqueado |
+| Área restrita | Zona pé + hit | Zona porta + zoneHit AI | Bloqueado |
+| O que a pessoa fez? | Não | Resumo NL + action | Bloqueado (VL região) |
+| GPU nova? | T4 já existe | **Não** — AI nuvem | Não |
+| Serve pro Gustavo? | Caixas/zona | **Sim — monitoramento + AI** | Ainda não nesta conta |
 
-## Veredito (preencher após samples)
+## Como abrir
 
-- Data:
-- Região / produto testado:
-- Funciona para o caso do cliente? (sim / parcial / não)
-- Bloqueios (whitelist, ICP, LATAM, preço):
-- Próximo passo recomendado:
+```bash
+cd tencent-behavior-poc && npm start
+```
+
+→ **http://127.0.0.1:8788** → **Iniciar monitoramento**
+
+## Honestidade
+
+ISS/YouMall/TWeSee “caixa fechada” ainda não ligam nesta conta (DNS/CNAME + VL).  
+O POC usa o mesmo tipo de recurso Tencent que o mercado usa no MVP: **stream + VLM cloud** para pessoas/objetos/zona/comportamento.

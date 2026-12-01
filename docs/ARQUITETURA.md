@@ -1,31 +1,29 @@
 # Arquitetura do POC
 
+## O que testar AGORA (caminho de mercado)
+
 ```
-[ Câmera cliente / clip ]
-        │
-        │  RTMP push (CSS app 33267)  — stream: noxtec-behavior-poc
-        ▼
-[ Tencent CSS ] ── play HLS (opcional, só pra gente ver)
-        │
-        │  Opção A: push paralelo RTMP → ISS device
-        │  Opção B: ISS puxa / recebe GB/RTMP do edge
-        ▼
-[ ISS 智能视图计算 ]  +  (opcional) TWeSee
-        │
-        ├── Visual understanding (prompt)
-        ├── Eventos (entrar / pegar / caixa / zona)
-        ├── Busca em linguagem natural
-        └── Relatório em reports/
+[ cam01 CSS ] ──ffmpeg──► [ noxtec-behavior-poc ]
+                                │ 1 JPEG
+                                ▼
+                         [ VLM TokenHub / OpenAI ]
+                                │ prompt PT
+                                ▼
+                         reports/samples/*.json
 ```
 
-## Por que sem GPU nossa
+Comando: `npm run behavior:once`  
+Doc: [COMO_O_MERCADO_FAZ.md](./COMO_O_MERCADO_FAZ.md)
 
-ISS/TWeSee rodam AI na nuvem Tencent. A T4 do Live continua só no YOLO Noxtec.
+## Caminho ISS (produto empacotado Tencent — bloqueado nesta conta)
 
-## CSS
+```
+[ stream ] → device RTMP ISS → plano VL → resultado
+```
 
-- Domínio push (lab atual): `33267.livepush.myqcloud.com`
-- Domínio play: `33267.liveplay.myqcloud.com`
-- Stream POC: `noxtec-behavior-poc` (não `noxtec-cam01`)
+Exige domínio+CNAME + VL na região. Ver `reports/STATUS_AUTOMACAO.md`.
 
-Gerar URLs: `npm run css:urls`
+## Isolamento
+
+GPU / `render-video-pipeline` / `noxtec-cam01` de produção do Live: **não mexer**.  
+Só lemos o HLS do cam01 para republish no stream POC.
