@@ -343,7 +343,7 @@ async function callTokenHub(b64, zonePoly) {
     throw err;
   }
   const base = (
-    process.env.TOKENHUB_BASE_URL || "https://tokenhub.tencentcloudmaas.com"
+    process.env.TOKENHUB_BASE_URL || "https://tokenhub-intl.tencentcloudmaas.com"
   ).replace(/\/$/, "");
   const model = process.env.TOKENHUB_VISION_MODEL || "hy4-flash";
   const prompt = detectionPrompt();
@@ -833,7 +833,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "GET" && p === "/api/tokenhub/probe") {
       const key = process.env.TOKENHUB_API_KEY || "";
       const base = (
-        process.env.TOKENHUB_BASE_URL || "https://tokenhub.tencentcloudmaas.com"
+        process.env.TOKENHUB_BASE_URL || "https://tokenhub-intl.tencentcloudmaas.com"
       ).replace(/\/$/, "");
       const model = process.env.TOKENHUB_VISION_MODEL || "hy4-flash";
       const fingerprint = key

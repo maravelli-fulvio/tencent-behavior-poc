@@ -55,7 +55,7 @@ async function callTokenHub(imgPath, promptText) {
   // hy-vision-* não está deployado; hy4-flash aceita image_url.
   const model = process.env.TOKENHUB_VISION_MODEL || "hy4-flash";
   const base = (
-    process.env.TOKENHUB_BASE_URL || "https://tokenhub.tencentcloudmaas.com"
+    process.env.TOKENHUB_BASE_URL || "https://tokenhub-intl.tencentcloudmaas.com"
   ).replace(/\/$/, "");
   const res = await fetch(base + "/v1/chat/completions", {
     method: "POST",

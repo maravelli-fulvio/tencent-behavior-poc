@@ -41,7 +41,7 @@ async function main() {
     ],
   };
   const base = (
-    process.env.TOKENHUB_BASE_URL || "https://tokenhub.tencentcloudmaas.com"
+    process.env.TOKENHUB_BASE_URL || "https://tokenhub-intl.tencentcloudmaas.com"
   ).replace(/\/$/, "");
   const res = await fetch(base + "/v1/chat/completions", {
     method: "POST",

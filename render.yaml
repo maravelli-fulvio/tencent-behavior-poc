@@ -15,7 +15,7 @@ services:
       - key: TOKENHUB_MAX_INFLIGHT
         value: "4"
       - key: TOKENHUB_BASE_URL
-        value: https://tokenhub.tencentcloudmaas.com
+        value: https://tokenhub-intl.tencentcloudmaas.com
       - key: TOKENHUB_VISION_MODEL
         value: hy4-flash
       - key: BEHAVIOR_HLS
