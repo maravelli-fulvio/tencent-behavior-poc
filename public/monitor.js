@@ -138,10 +138,13 @@
   }
 
   function personLabel(p) {
-    const id = p.trackId != null ? `#${p.trackId}` : "Pessoa";
+    const tid = Number(p.trackId);
+    const id = Number.isFinite(tid) ? `#${tid}` : "";
     // postura só se fresca (servidor já zera action vencida)
-    if (p.actionFresh === false || !p.action) return `Pessoa ${id}`;
-    return `${id} · ${p.action}`;
+    if (p.actionFresh === false || !p.action) {
+      return id ? `Pessoa ${id}` : "Pessoa";
+    }
+    return id ? `${id} · ${p.action}` : `pessoa · ${p.action}`;
   }
 
   function mergeDisplayPeople() {
@@ -167,7 +170,9 @@
     } else {
       displayPeople = serverTracks.people || [];
     }
-    const ages = displayPeople.map((p) => p.ageSec).filter((n) => n != null);
+    const ages = displayPeople
+      .map((p) => Number(p.ageSec))
+      .filter((n) => Number.isFinite(n));
     lastPosAgeSec = ages.length ? Math.min(...ages) : null;
   }
 
@@ -393,7 +398,7 @@
     const nP = displayPeople.length;
     const nO = (serverTracks.objects || []).length;
     const ageTxt =
-      lastPosAgeSec != null ? ` · pos ${lastPosAgeSec.toFixed(1)}s` : "";
+      Number.isFinite(lastPosAgeSec) ? ` · pos ${lastPosAgeSec.toFixed(1)}s` : "";
     $("countChip").textContent = hasFirstBox
       ? `${nP} pessoa · ${nO} obj · pos ${measuredPosHz || "—"} Hz · paint ${measuredPaintHz || "—"} Hz${ageTxt}`
       : "Aguardando primeira análise";
