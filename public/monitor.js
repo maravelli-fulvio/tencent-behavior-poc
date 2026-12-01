@@ -210,6 +210,7 @@
     $("aiChip").textContent = "AI: analisando…";
     setPill($("pillAi"), "warn", "Análise: rodando");
     $("btnOnce").disabled = true;
+    showCaption("Analisando frame no servidor (TokenHub)…");
     try {
       // Sem canvas do browser — servidor puxa frame via ffmpeg (evita CORS/taint)
       const r = await fetch("/api/analyze", {
@@ -217,16 +218,21 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({}),
       });
-      const row = await r.json();
-      if (!r.ok) throw new Error(row.error || "falha");
+      const row = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(row.error || `HTTP ${r.status}`);
       applyDetections(row.detections || null);
       await refreshStatus();
       $("aiChip").textContent = "AI: ok";
       setPill($("pillAi"), "on", "Análise: ok");
     } catch (e) {
+      const msg = String(e.message || e);
       $("aiChip").textContent = "AI: erro";
       setPill($("pillAi"), "off", "Análise: erro");
-      showCaption("Erro: " + (e.message || e));
+      showCaption(
+        msg.includes("TOKENHUB_API_KEY")
+          ? "Falta TOKENHUB_API_KEY no Render → Environment. Sem a chave a AI não roda e as caixas não aparecem."
+          : "Erro: " + msg
+      );
     } finally {
       busy = false;
       $("btnOnce").disabled = false;
@@ -235,15 +241,22 @@
 
   async function startMonitor() {
     const intervalSec = Number($("intervalSec").value || 20);
-    await fetch("/api/monitor/start", {
+    showCaption("Monitoramento ligado — aguardando 1ª análise TokenHub…");
+    const r = await fetch("/api/monitor/start", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ intervalSec }),
     });
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      showCaption("Erro ao iniciar: " + (body.error || r.status));
+      return;
+    }
     $("btnStart").disabled = true;
     $("btnStop").disabled = false;
     started = true;
     await refreshStatus();
+    await analyzeOnce();
   }
 
   async function stopMonitor() {

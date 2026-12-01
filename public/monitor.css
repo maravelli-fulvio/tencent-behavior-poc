@@ -133,6 +133,17 @@ body {
   padding: 1rem 1rem 0.85rem;
   border-bottom: 1px solid var(--line);
 }
+.err-banner {
+  margin: 0.65rem 0 0;
+  padding: 0.55rem 0.7rem;
+  border-radius: 8px;
+  border: 1px solid rgba(212, 83, 74, 0.45);
+  background: rgba(212, 83, 74, 0.12);
+  color: #ffb4ae;
+  font-size: 0.8rem;
+  line-height: 1.35;
+  white-space: pre-wrap;
+}
 .side h2 {
   margin: 0 0 0.65rem;
   font-size: 0.82rem;
