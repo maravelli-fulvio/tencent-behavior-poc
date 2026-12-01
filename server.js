@@ -66,12 +66,23 @@ function saveZone(poly) {
   );
 }
 
-const peoplePool = new TrackPool("person", { maxMissed: 3, iouThreshold: 0.12 });
-const objectPool = new TrackPool("object", {
+const peoplePool = new TrackPool("person", {
   maxMissed: 5,
-  iouThreshold: 0.22,
-  stickyLabel: true,
+  iouThreshold: 0.1,
+  predHorizonSec: 3,
 });
+const objectPool = new TrackPool("object", {
+  maxMissed: 6,
+  iouThreshold: 0.2,
+  stickyLabel: true,
+  predHorizonSec: 4,
+});
+
+const LEGACY_INTERVALS = new Set([12, 15, 20]);
+const MAX_INFLIGHT = Math.max(
+  1,
+  Number(process.env.TOKENHUB_MAX_INFLIGHT || 2)
+);
 
 const state = {
   monitoring: false,
@@ -85,10 +96,12 @@ const state = {
   analyzeTimer: null,
   predictTimer: null,
   analyzeBusy: false,
+  inflight: new Map(),
   lastError: null,
-  intervalSec: Number(process.env.MONITOR_INTERVAL_SEC || 12),
+  intervalSec: Number(process.env.MONITOR_INTERVAL_SEC || 2),
+  intervalExplicit: false,
   frameSeq: 0,
-  lastFrame: null, // { id, capturedAt, jpeg, path }
+  lastFrame: null,
   metrics: {
     firstBoxAt: null,
     monitorStartedAt: null,
@@ -97,11 +110,39 @@ const state = {
     lastAnalyzeFinishedAt: null,
     lastLagMs: null,
     trackHz: 10,
+    started: 0,
+    completed: 0,
+    discarded: 0,
+    discardedBusy: 0,
+    discardedStale: 0,
+    http429: 0,
+    latenciesMs: [],
+    windowStartedAt: null,
   },
   zoneLiveHit: false,
   zoneLiveDetail: "",
   allowExtraObjects: process.env.ALLOW_EXTRA_OBJECTS === "1",
 };
+
+function pushLatency(ms) {
+  const arr = state.metrics.latenciesMs;
+  arr.push(ms);
+  if (arr.length > 200) arr.splice(0, arr.length - 200);
+}
+
+function percentile(arr, p) {
+  if (!arr.length) return null;
+  const s = [...arr].sort((a, b) => a - b);
+  const i = Math.min(s.length - 1, Math.max(0, Math.ceil((p / 100) * s.length) - 1));
+  return s[i];
+}
+
+function resolveIntervalSec(requested, explicit) {
+  let sec = Number(requested);
+  if (!Number.isFinite(sec)) sec = state.intervalSec || 2;
+  if (!explicit && LEGACY_INTERVALS.has(sec)) sec = 2;
+  return Math.max(2, sec);
+}
 
 function mime(p) {
   if (p.endsWith(".html")) return "text/html; charset=utf-8";
@@ -255,7 +296,11 @@ async function captureFrame() {
 
 async function callTokenHub(b64, zonePoly) {
   const key = process.env.TOKENHUB_API_KEY;
-  if (!key) throw new Error("TOKENHUB_API_KEY ausente (defina no Render Environment)");
+  if (!key) {
+    const err = new Error("TOKENHUB_API_KEY ausente (defina no Render Environment)");
+    err.status = 401;
+    throw err;
+  }
   const base = (
     process.env.TOKENHUB_BASE_URL || "https://tokenhub.tencentcloudmaas.com"
   ).replace(/\/$/, "");
@@ -290,9 +335,13 @@ async function callTokenHub(b64, zonePoly) {
       temperature: 0.1,
     }),
   });
-  const raw = await res.json();
+  const raw = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(raw?.error?.message || JSON.stringify(raw).slice(0, 300));
+    const err = new Error(
+      raw?.error?.message || JSON.stringify(raw).slice(0, 300)
+    );
+    err.status = res.status;
+    throw err;
   }
   const content = raw?.choices?.[0]?.message?.content || "";
   return { model, promptId: prompt.id, content, parsed: extractJson(content) };
@@ -301,65 +350,54 @@ async function callTokenHub(b64, zonePoly) {
 function refreshZoneLive() {
   const people = peoplePool.list();
   const hits = zoneHitsForPeople(people, state.zone);
-  const was = state.zoneLiveHit;
   state.zoneLiveHit = hits.length > 0;
   state.zoneLiveDetail = hits.length
-    ? hits
-        .map((h) => `${h.action || "pessoa"}#${h.trackId}`)
-        .join(", ")
+    ? hits.map((h) => `${h.action || "pessoa"}#${h.trackId}`).join(", ")
     : "";
-  if (state.zoneLiveHit && !was) {
-    pushZoneEvent(hits);
-  }
 }
 
-function pushZoneEvent(hits) {
-  const frame = state.lastAnalysis?.frame || state.lastFrame;
+function pushPassageEvent(cross, frame) {
+  const direction = cross.direction === "enter" ? "entrada" : "saída";
+  const frameId = cross.frameId || frame?.id || null;
   const ev = {
-    id: `ev_${Date.now()}`,
-    type: "zone_enter",
-    ts: new Date().toISOString(),
-    detail: state.zoneLiveDetail,
-    people: hits.map((h) => ({
-      trackId: h.trackId,
-      action: h.action,
-      x: h.x,
-      y: h.y,
-    })),
-    frameId: frame?.id || null,
-    imageUrl: frame?.id ? `/api/frames/${frame.id}.jpg` : null,
-    summary: state.lastAnalysis?.detections?.summary || "",
+    id: `ev_${Date.now()}_${cross.trackId}`,
+    type: cross.direction === "enter" ? "zone_enter" : "zone_exit",
+    direction: cross.direction,
+    ts: cross.ts,
+    detail: `pessoa #${cross.trackId} · ${direction}${cross.action ? ` · ${cross.action}` : ""}`,
+    trackId: cross.trackId,
+    frameId,
+    imageUrl: frameId ? `/api/frames/${frameId}.jpg` : null,
+    cx: cross.cx,
+    cy: cross.cy,
   };
   state.events.unshift(ev);
-  state.events = state.events.slice(0, 40);
+  state.events = state.events.slice(0, 50);
   state.history.unshift({
     ts: ev.ts,
-    title: "Zona: ENTRADA",
-    answer: `Entrada na porta — ${ev.detail}`,
-    people: hits.length,
+    title: direction === "entrada" ? "Porta: ENTRADA" : "Porta: SAÍDA",
+    answer: ev.detail,
+    people: 1,
     objects: objectPool.list().length,
-    zoneHit: true,
+    zoneHit: cross.direction === "enter",
     frameId: ev.frameId,
     imageUrl: ev.imageUrl,
     eventId: ev.id,
+    direction: cross.direction,
   });
-  state.history = state.history.slice(0, 40);
+  state.history = state.history.slice(0, 50);
 }
 
-async function analyzeLiveFrame(opts = {}) {
-  const waitBusy = opts.waitBusy !== false;
-  const startedWait = Date.now();
-  while (state.analyzeBusy && waitBusy) {
-    if (Date.now() - startedWait > 90000) {
-      throw new Error("análise anterior ainda em andamento");
-    }
-    await new Promise((r) => setTimeout(r, 200));
-  }
-  if (state.analyzeBusy) return state.lastAnalysis;
-  state.analyzeBusy = true;
+function applyCrossings(crossings, frame) {
+  for (const c of crossings || []) pushPassageEvent(c, frame);
+  refreshZoneLive();
+}
+
+async function runAnalyzeJob(frame) {
+  const t0 = Date.now();
   state.metrics.lastAnalyzeStartedAt = new Date().toISOString();
+  state.analyzeBusy = state.inflight.size > 0;
   try {
-    const frame = await captureFrame();
     const b64 = frame.jpeg.toString("base64");
     const th = await callTokenHub(b64, state.zone);
     const det = normalizeDetections(th.parsed || { summary: th.content });
@@ -370,19 +408,36 @@ async function analyzeLiveFrame(opts = {}) {
     }
     const finishedAt = new Date().toISOString();
     const lagMs = Date.now() - frame.capturedAtMs;
+    pushLatency(Date.now() - t0);
 
-    peoplePool.ingest(det.people, { frameId: frame.id, now: Date.now() });
-    objectPool.ingest(det.objects, {
+    const peopleRes = peoplePool.ingest(det.people, {
       frameId: frame.id,
+      frameCapturedAtMs: frame.capturedAtMs,
+      now: Date.now(),
+      zonePoly: state.zone,
+    });
+    const objRes = objectPool.ingest(det.objects, {
+      frameId: frame.id,
+      frameCapturedAtMs: frame.capturedAtMs,
       now: Date.now(),
       allowExtraObjects: state.allowExtraObjects,
     });
     peoplePool.prune();
     objectPool.prune();
 
+    if (!peopleRes.applied) {
+      state.metrics.discardedStale += 1;
+      state.metrics.discarded += 1;
+      state.metrics.completed += 1;
+      state.metrics.lastAnalyzeFinishedAt = finishedAt;
+      state.metrics.lastLagMs = lagMs;
+      return { stale: true, frame };
+    }
+
+    applyCrossings(peopleRes.crossings, frame);
+
     const tracksPeople = peoplePool.list();
     const tracksObjects = objectPool.list();
-    // zona geométrica (fonte da verdade ao vivo); VLM só ajuda no detalhe
     const geoHits = zoneHitsForPeople(tracksPeople, state.zone);
     det.zoneHit = geoHits.length > 0;
     if (det.zoneHit && !det.zoneDetail) {
@@ -399,6 +454,7 @@ async function analyzeLiveFrame(opts = {}) {
       frame: {
         id: frame.id,
         capturedAt: frame.capturedAt,
+        capturedAtMs: frame.capturedAtMs,
         imageUrl: `/api/frames/${frame.id}.jpg`,
       },
       lagMs,
@@ -408,36 +464,93 @@ async function analyzeLiveFrame(opts = {}) {
       },
     };
 
-    state.lastAnalysis = row;
+    const prevMs = state.lastAnalysis?.frame?.capturedAtMs || 0;
+    if (frame.capturedAtMs >= prevMs) {
+      state.lastAnalysis = row;
+      state.history.unshift({
+        ts: row.ts,
+        title: det.zoneHit ? "Zona + cena" : "Cena",
+        answer:
+          det.summary +
+          (det.zoneHit ? ` | ZONA: ${det.zoneDetail || "hit"}` : ""),
+        people: tracksPeople.length,
+        objects: tracksObjects.length,
+        zoneHit: det.zoneHit,
+        frameId: frame.id,
+        imageUrl: row.frame.imageUrl,
+        frameCapturedAt: frame.capturedAt,
+      });
+      state.history = state.history.slice(0, 50);
+    }
+
     state.lastError = null;
     state.metrics.lastAnalyzeFinishedAt = finishedAt;
     state.metrics.lastLagMs = lagMs;
+    state.metrics.completed += 1;
     if (!state.metrics.firstBoxAt && (tracksPeople.length || tracksObjects.length)) {
       state.metrics.firstBoxAt = finishedAt;
     }
-
-    state.history.unshift({
-      ts: row.ts,
-      title: det.zoneHit ? "Zona + cena" : "Cena",
-      answer:
-        det.summary +
-        (det.zoneHit ? ` | ZONA: ${det.zoneDetail || "hit"}` : ""),
-      people: tracksPeople.length,
-      objects: tracksObjects.length,
-      zoneHit: det.zoneHit,
-      frameId: frame.id,
-      imageUrl: row.frame.imageUrl,
-      frameCapturedAt: frame.capturedAt,
-    });
-    state.history = state.history.slice(0, 40);
-
-    refreshZoneLive();
     return row;
   } catch (e) {
+    if (e.status === 429) state.metrics.http429 += 1;
     state.lastError = String(e.message || e);
+    state.metrics.completed += 1;
+    pushLatency(Date.now() - t0);
     throw e;
   } finally {
-    state.analyzeBusy = false;
+    state.analyzeBusy = state.inflight.size > 1;
+  }
+}
+
+/** Dispara análise a cada tick sem esperar a anterior (cota MAX_INFLIGHT). */
+async function scheduleAnalyzeTick() {
+  state.metrics.started += 1;
+  if (state.inflight.size >= MAX_INFLIGHT) {
+    state.metrics.discarded += 1;
+    state.metrics.discardedBusy += 1;
+    return { discarded: true, reason: "max_inflight" };
+  }
+  let frame;
+  try {
+    frame = await captureFrame();
+  } catch (e) {
+    state.metrics.discarded += 1;
+    state.lastError = String(e.message || e);
+    return { discarded: true, reason: "capture_fail" };
+  }
+  if (state.inflight.size >= MAX_INFLIGHT) {
+    state.metrics.discarded += 1;
+    state.metrics.discardedBusy += 1;
+    return { discarded: true, reason: "max_inflight_after_capture" };
+  }
+  state.inflight.set(frame.id, { startedAt: Date.now(), frameId: frame.id });
+  state.analyzeBusy = true;
+  runAnalyzeJob(frame)
+    .catch((e) => console.error("[analyze]", e.message || e))
+    .finally(() => {
+      state.inflight.delete(frame.id);
+      state.analyzeBusy = state.inflight.size > 0;
+    });
+  return { started: true, frameId: frame.id };
+}
+
+async function analyzeLiveFrame() {
+  // API manual: espera slot e aplica
+  const startedWait = Date.now();
+  while (state.inflight.size >= MAX_INFLIGHT) {
+    if (Date.now() - startedWait > 90000) {
+      throw new Error("fila TokenHub saturada");
+    }
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  const frame = await captureFrame();
+  state.metrics.started += 1;
+  state.inflight.set(frame.id, { startedAt: Date.now(), frameId: frame.id });
+  try {
+    return await runAnalyzeJob(frame);
+  } finally {
+    state.inflight.delete(frame.id);
+    state.analyzeBusy = state.inflight.size > 0;
   }
 }
 
@@ -538,26 +651,47 @@ function tracksPayload() {
     counts: { people: people.length, objects: objects.length },
     lastFrameId: state.lastAnalysis?.frame?.id || null,
     trackHz: state.metrics.trackHz,
+    inflight: state.inflight.size,
   };
 }
 
-function startAnalyzeLoop(intervalSec) {
-  const sec = Math.max(8, Number(intervalSec) || state.intervalSec || 12);
+function metricsPayload() {
+  const m = state.metrics;
+  return {
+    ...m,
+    inflight: state.inflight.size,
+    maxInflight: MAX_INFLIGHT,
+    intervalSec: state.intervalSec,
+    intervalExplicit: state.intervalExplicit,
+    latencyP50Ms: percentile(m.latenciesMs, 50),
+    latencyP95Ms: percentile(m.latenciesMs, 95),
+    timeToFirstBoxMs:
+      m.firstBoxAt && m.monitorStartedAt
+        ? new Date(m.firstBoxAt) - new Date(m.monitorStartedAt)
+        : null,
+  };
+}
+
+function startAnalyzeLoop(intervalSec, opts = {}) {
+  const explicit = !!opts.explicit;
+  const sec = resolveIntervalSec(intervalSec, explicit || state.intervalExplicit);
   state.intervalSec = sec;
+  if (explicit) state.intervalExplicit = true;
   if (state.analyzeTimer) clearInterval(state.analyzeTimer);
   if (state.predictTimer) clearInterval(state.predictTimer);
   state.monitoring = true;
   state.metrics.monitorStartedAt =
     state.metrics.monitorStartedAt || new Date().toISOString();
+  state.metrics.windowStartedAt = new Date().toISOString();
 
-  const tick = () => {
-    analyzeLiveFrame().catch((e) => console.error("[analyze]", e.message || e));
-  };
-  tick();
-  state.analyzeTimer = setInterval(tick, sec * 1000);
+  scheduleAnalyzeTick().catch(() => {});
+  state.analyzeTimer = setInterval(() => {
+    scheduleAnalyzeTick().catch(() => {});
+  }, sec * 1000);
 
-  // tick de predição / poda (rastreador contínuo no servidor)
   state.predictTimer = setInterval(() => {
+    const crosses = peoplePool.tickDoor(state.zone, Date.now());
+    if (crosses.length) applyCrossings(crosses, state.lastFrame);
     peoplePool.prune();
     objectPool.prune();
     refreshZoneLive();
@@ -614,6 +748,22 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, tracksPayload());
     }
 
+    if (req.method === "GET" && p === "/api/metrics") {
+      return json(res, 200, metricsPayload());
+    }
+
+    if (req.method === "POST" && p === "/api/metrics/reset") {
+      state.metrics.started = 0;
+      state.metrics.completed = 0;
+      state.metrics.discarded = 0;
+      state.metrics.discardedBusy = 0;
+      state.metrics.discardedStale = 0;
+      state.metrics.http429 = 0;
+      state.metrics.latenciesMs = [];
+      state.metrics.windowStartedAt = new Date().toISOString();
+      return json(res, 200, metricsPayload());
+    }
+
     if (req.method === "GET" && p === "/api/status") {
       await checkStream();
       const tracks = tracksPayload();
@@ -625,7 +775,10 @@ const server = http.createServer(async (req, res) => {
         cameraId: CAMERA_ID,
         monitoring: state.monitoring,
         intervalSec: state.intervalSec,
+        intervalExplicit: state.intervalExplicit,
         analyzeBusy: state.analyzeBusy,
+        inflight: state.inflight.size,
+        maxInflight: MAX_INFLIGHT,
         lastAnalysis: state.lastAnalysis,
         lastError: state.lastError,
         history: state.history.slice(0, 12),
@@ -636,16 +789,9 @@ const server = http.createServer(async (req, res) => {
         tracks,
         model: process.env.TOKENHUB_VISION_MODEL || "hy4-flash",
         panelNow,
-        metrics: {
-          ...state.metrics,
-          timeToFirstBoxMs:
-            state.metrics.firstBoxAt && state.metrics.monitorStartedAt
-              ? new Date(state.metrics.firstBoxAt) -
-                new Date(state.metrics.monitorStartedAt)
-              : null,
-        },
+        metrics: metricsPayload(),
         stack:
-          "CSS (vídeo) + TokenHub VLM (comportamento) + rastreador IoU/velocidade entre ciclos. ISS/TWeSee empacotado ainda bloqueado.",
+          "CSS + TokenHub hy4-flash a cada 2s (fila concorrente) + rastreador contínuo + porta entrada/saída. ISS/TWeSee empacotado ainda bloqueado.",
       });
     }
 
@@ -725,12 +871,15 @@ const server = http.createServer(async (req, res) => {
       const raw = JSON.parse((await readBody(req)).toString("utf8") || "{}");
       ensureRepub();
       await checkStream();
-      startAnalyzeLoop(raw.intervalSec || state.intervalSec);
+      startAnalyzeLoop(raw.intervalSec || state.intervalSec, {
+        explicit: !!raw.explicit,
+      });
       return json(res, 200, {
         ok: true,
         stream: state.stream,
         monitoring: true,
         intervalSec: state.intervalSec,
+        intervalExplicit: state.intervalExplicit,
       });
     }
 
@@ -769,8 +918,9 @@ checkStream().finally(() => {
   server.listen(PORT, HOST, () => {
     console.log(`Behavior monitor: http://${HOST}:${PORT}`);
     if (process.env.AUTO_MONITOR === "1" || IS_RENDER) {
-      startAnalyzeLoop(state.intervalSec);
-      console.log("AUTO_MONITOR on");
+      // herda 2s; migra 12/15/20 legados automaticamente
+      startAnalyzeLoop(state.intervalSec, { explicit: false });
+      console.log("AUTO_MONITOR on interval=", state.intervalSec);
     }
     if (!IS_RENDER && process.env.OPEN_BROWSER !== "0") {
       try {

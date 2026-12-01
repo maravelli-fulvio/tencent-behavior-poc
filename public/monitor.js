@@ -20,6 +20,7 @@
   let paintCount = 0;
   let paintWindowStart = performance.now();
   let measuredTrackHz = 0;
+  let intervalExplicit = localStorage.getItem("tb_interval_explicit") === "1";
 
   const COLORS = {
     pessoa: "#3b82f6",
@@ -334,14 +335,15 @@
     if (s.lastAnalysis) applyAnalysis(s.lastAnalysis);
 
     const m = s.metrics || {};
+    if (s.intervalSec && $("intervalSec").value !== String(s.intervalSec) && !intervalExplicit) {
+      $("intervalSec").value = String(s.intervalSec);
+    }
     $("metricsNote").textContent =
-      `TokenHub a cada ${s.intervalSec}s · rastreador ~${m.trackHz || 10} Hz no servidor · ` +
-      `paint ~${measuredTrackHz || "—"} Hz · ` +
-      (m.timeToFirstBoxMs != null
-        ? `1ª caixa em ${(m.timeToFirstBoxMs / 1000).toFixed(1)}s · `
-        : "1ª caixa: aguardando · ") +
-      (m.lastLagMs != null ? `último lag ${Math.round(m.lastLagMs)}ms. ` : "") +
-      "OSD da câmera no vídeo pode diferir do relógio do painel (NTP/embedding).";
+      `TokenHub a cada ${s.intervalSec}s · inflight ${s.inflight || 0}/${s.maxInflight || 2} · ` +
+      `iniciadas ${m.started || 0} · ok ${m.completed || 0} · desc. ${m.discarded || 0} · 429 ${m.http429 || 0} · ` +
+      `p50 ${m.latencyP50Ms != null ? Math.round(m.latencyP50Ms) + "ms" : "—"} · ` +
+      `p95 ${m.latencyP95Ms != null ? Math.round(m.latencyP95Ms) + "ms" : "—"} · ` +
+      `paint ~${measuredTrackHz || "—"} Hz.`;
 
     renderFeed(s.history);
     return s;
@@ -373,12 +375,32 @@
     }
   }
 
+  // intervalo: default 2s; se operador mudar o select, marca explicit
+  (function initIntervalSelect() {
+    const sel = $("intervalSec");
+    const saved = localStorage.getItem("tb_interval_sec");
+    if (intervalExplicit && saved && [...sel.options].some((o) => o.value === saved)) {
+      sel.value = saved;
+    } else if ([...sel.options].some((o) => o.value === "12" || o.value === "20") && !intervalExplicit) {
+      // migra herança antiga do painel para 2s
+      sel.value = "2";
+    }
+    sel.addEventListener("change", () => {
+      intervalExplicit = true;
+      localStorage.setItem("tb_interval_explicit", "1");
+      localStorage.setItem("tb_interval_sec", sel.value);
+    });
+  })();
+
   async function startMonitor() {
-    const intervalSec = Number($("intervalSec").value || 12);
+    const intervalSec = Number($("intervalSec").value || 2);
     const r = await fetch("/api/monitor/start", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ intervalSec }),
+      body: JSON.stringify({
+        intervalSec,
+        explicit: intervalExplicit,
+      }),
     });
     const body = await r.json().catch(() => ({}));
     if (!r.ok) {

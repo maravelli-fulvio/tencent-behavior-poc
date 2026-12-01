@@ -11,7 +11,9 @@ services:
       - key: SKIP_REPUB
         value: "1"
       - key: MONITOR_INTERVAL_SEC
-        value: "20"
+        value: "2"
+      - key: TOKENHUB_MAX_INFLIGHT
+        value: "2"
       - key: TOKENHUB_BASE_URL
         value: https://tokenhub.tencentcloudmaas.com
       - key: TOKENHUB_VISION_MODEL
