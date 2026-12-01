@@ -891,6 +891,14 @@ const server = http.createServer(async (req, res) => {
         inflight: state.inflight.size,
         maxInflight: MAX_INFLIGHT,
         lastAnalysis: state.lastAnalysis,
+        lastCapture: state.lastFrame
+          ? {
+              id: state.lastFrame.id,
+              capturedAt: state.lastFrame.capturedAt,
+              capturedAtMs: state.lastFrame.capturedAtMs,
+              imageUrl: `/api/frames/${state.lastFrame.id}.jpg`,
+            }
+          : null,
         lastError: state.lastError,
         history: state.history.slice(0, 12),
         events: state.events.slice(0, 12),

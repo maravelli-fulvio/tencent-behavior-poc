@@ -136,10 +136,12 @@
         }
         // âncora nova e mais recente: corrige tamanho/ação; posição só se motion frouxo
         if (anchorMs > (cur.anchorMs || 0)) {
-          cur.action = p.action || cur.action;
+          // postura só se o servidor marcar como fresca
+          if (p.actionFresh !== false && p.action) cur.action = p.action;
+          else if (p.actionFresh === false) cur.action = "";
           cur.label = p.label || cur.label;
           cur.w = p.w;
-          cur.h = p.h;
+          cur.h = Math.max(cur.h * 0.4 + p.h * 0.6, p.h * 0.85);
           cur.anchorMs = anchorMs;
           const dist = Math.hypot(
             cur.x + cur.w / 2 - (p.x + p.w / 2),
@@ -155,10 +157,9 @@
           }
           cur.updatedAt = Date.now();
         } else if (anchorMs && anchorMs < (cur.anchorMs || 0)) {
-          // TokenHub atrasado: nunca rebobina
-          cur.action = p.action || cur.action;
-        } else {
-          cur.action = p.action || cur.action;
+          // TokenHub atrasado: nunca rebobina postura/posição
+        } else if (p.actionFresh !== false && p.action) {
+          cur.action = p.action;
         }
       }
       for (const id of [...this.local.keys()]) {

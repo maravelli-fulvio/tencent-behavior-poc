@@ -137,6 +137,13 @@
     ctx.fillText(hit ? "porta · HIT" : "área restrita · porta", a.x + 4, labelY);
   }
 
+  function personLabel(p) {
+    const id = p.trackId != null ? `#${p.trackId}` : "Pessoa";
+    // postura só se fresca (servidor já zera action vencida)
+    if (p.actionFresh === false || !p.action) return `Pessoa ${id}`;
+    return `${id} · ${p.action}`;
+  }
+
   function mergeDisplayPeople() {
     const local = motion.list();
     if (local.length) {
@@ -144,9 +151,16 @@
         const srv = (serverTracks.people || []).find(
           (s) => Number(s.trackId) === Number(p.trackId)
         );
+        // não herdar posture stale do servidor se motion está andando
+        const action =
+          srv && srv.actionFresh !== false && srv.action
+            ? srv.action
+            : p.action || "";
         return {
           ...p,
-          action: p.action || (srv && srv.action) || "",
+          action,
+          actionFresh: srv ? srv.actionFresh !== false && !!action : !!action,
+          actionAgeSec: srv && srv.actionAgeSec,
           insideZone: srv ? !!srv.insideZone : false,
         };
       });
@@ -194,12 +208,7 @@
       );
 
     displayPeople.forEach((p) => {
-      const age =
-        p.ageSec != null && p.ageSec > 0.8 ? ` · ${p.ageSec.toFixed(1)}s` : "";
-      const lab = p.action
-        ? `#${p.trackId} · ${p.action}${age}`
-        : `#${p.trackId}${age}`;
-      drawBox(octx, rect, p, COLORS.pessoa, lab, {
+      drawBox(octx, rect, p, COLORS.pessoa, personLabel(p), {
         predicted: !!p.predicted && !p.live,
         stale: !!p.stale,
       });
@@ -323,6 +332,31 @@
     });
   }
 
+  function showAnalysisFrame(frame, captionLines) {
+    if (!frame?.imageUrl || !frame.id) return;
+    analysisImg.hidden = false;
+    if (analysisImg.src.indexOf(frame.id) === -1) {
+      analysisImg.onerror = () => {
+        showCaption(
+          $("analysisCaption"),
+          "Frame indisponível (arquivo expirado no servidor). Aguardando nova captura…"
+        );
+      };
+      analysisImg.onload = () => paintAnalysis();
+      analysisImg.src =
+        frame.imageUrl + "?t=" + encodeURIComponent(frame.id);
+    }
+    $("frameIdChip").textContent = `ID: ${frame.id}`;
+    if (frame.capturedAt) {
+      $("frameTimeChip").textContent = `Frame ${new Date(
+        frame.capturedAt
+      ).toLocaleTimeString("pt-BR")}`;
+    }
+    if (captionLines) {
+      showCaption($("analysisCaption"), captionLines.filter(Boolean).join("\n"));
+    }
+  }
+
   function applyAnalysis(row) {
     if (!row) return;
     lastAnalysis = row;
@@ -330,33 +364,29 @@
     if ((det.people && det.people.length) || (det.objects && det.objects.length)) {
       hasFirstBox = true;
     }
-    if (row.frame?.imageUrl) {
-      analysisImg.hidden = false;
-      if (analysisImg.src.indexOf(row.frame.id) === -1) {
-        analysisImg.onload = () => paintAnalysis();
-        analysisImg.src =
-          row.frame.imageUrl + "?t=" + encodeURIComponent(row.frame.id);
-      }
-      $("frameIdChip").textContent = `ID: ${row.frame.id}`;
-      $("frameTimeChip").textContent = `Frame ${new Date(
-        row.frame.capturedAt
-      ).toLocaleTimeString("pt-BR")}`;
-    }
     const lag =
       row.lagMs != null ? `Lag captura→AI: ${Math.round(row.lagMs)} ms` : "";
-    showCaption(
-      $("analysisCaption"),
-      [
-        det.summary || row.answer || "",
-        det.zoneHit ? `Zona no frame: HIT (${det.zoneDetail || ""})` : "Zona no frame: livre",
-        lag,
-      ]
-        .filter(Boolean)
-        .join("\n")
-    );
+    showAnalysisFrame(row.frame, [
+      det.summary || row.answer || "",
+      det.zoneHit
+        ? `Zona no frame: HIT (${det.zoneDetail || ""})`
+        : "Zona no frame: livre",
+      lag,
+    ]);
     if (row.lagMs != null) {
       $("lagChip").textContent = `Lag AI: ${Math.round(row.lagMs)}ms`;
     }
+  }
+
+  function applyCaptureFallback(cap, errMsg) {
+    if (!cap) return;
+    // painel direito não pode ficar preto: mostra última captura mesmo sem TokenHub
+    showAnalysisFrame(cap, [
+      errMsg
+        ? `Aguardando TokenHub · ${errMsg}`
+        : "Captura recente (ainda sem resposta TokenHub neste frame).",
+      "O painel Ao vivo continua com o rastreador local.",
+    ]);
   }
 
   function updateCountChip() {
@@ -477,12 +507,17 @@
     if (s.lastError) {
       $("aiChip").textContent = "AI: erro";
       setPill($("pillAi"), "off", "Análise: erro");
-      if (!s.lastAnalysis) {
-        showCaption($("caption"), "Erro: " + s.lastError);
-      }
+      showCaption($("caption"), "Erro: " + s.lastError);
     }
 
-    if (s.lastAnalysis) applyAnalysis(s.lastAnalysis);
+    if (s.lastAnalysis) {
+      applyAnalysis(s.lastAnalysis);
+    } else if (s.lastCapture) {
+      applyCaptureFallback(
+        s.lastCapture,
+        s.lastError ? String(s.lastError).slice(0, 140) : ""
+      );
+    }
 
     const m = s.metrics || {};
     $("metricsNote").textContent =
