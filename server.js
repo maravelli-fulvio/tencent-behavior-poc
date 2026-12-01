@@ -335,6 +335,17 @@ async function captureFrame() {
   return state.lastFrame;
 }
 
+/** Singapore/intl keys must hit tokenhub-intl; China host returns 401002 for the same sk. */
+function resolveTokenHubBase() {
+  const raw = (
+    process.env.TOKENHUB_BASE_URL || "https://tokenhub-intl.tencentcloudmaas.com"
+  ).replace(/\/$/, "");
+  if (/^https:\/\/tokenhub\.tencentcloudmaas\.com$/i.test(raw)) {
+    return "https://tokenhub-intl.tencentcloudmaas.com";
+  }
+  return raw;
+}
+
 async function callTokenHub(b64, zonePoly) {
   const key = process.env.TOKENHUB_API_KEY;
   if (!key) {
@@ -342,9 +353,7 @@ async function callTokenHub(b64, zonePoly) {
     err.status = 401;
     throw err;
   }
-  const base = (
-    process.env.TOKENHUB_BASE_URL || "https://tokenhub-intl.tencentcloudmaas.com"
-  ).replace(/\/$/, "");
+  const base = resolveTokenHubBase();
   const model = process.env.TOKENHUB_VISION_MODEL || "hy4-flash";
   const prompt = detectionPrompt();
   const res = await fetch(base + "/v1/chat/completions", {
@@ -832,9 +841,7 @@ const server = http.createServer(async (req, res) => {
     /** Probe TokenHub com a chave do runtime (sem expor o secret). */
     if (req.method === "GET" && p === "/api/tokenhub/probe") {
       const key = process.env.TOKENHUB_API_KEY || "";
-      const base = (
-        process.env.TOKENHUB_BASE_URL || "https://tokenhub-intl.tencentcloudmaas.com"
-      ).replace(/\/$/, "");
+      const base = resolveTokenHubBase();
       const model = process.env.TOKENHUB_VISION_MODEL || "hy4-flash";
       const fingerprint = key
         ? `${key.slice(0, 6)}…${key.slice(-4)} (len=${key.length})`
@@ -855,8 +862,8 @@ const server = http.createServer(async (req, res) => {
           },
           body: JSON.stringify({
             model,
-            messages: [{ role: "user", content: "Reply with ok" }],
-            max_tokens: 5,
+            messages: [{ role: "user", content: "Say only the word ok." }],
+            max_tokens: 64,
             temperature: 0,
           }),
         });
@@ -868,6 +875,7 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, {
           ok: r.ok,
           httpStatus: r.status,
+          base,
           model,
           fingerprint,
           error: errMsg || null,
@@ -879,6 +887,7 @@ const server = http.createServer(async (req, res) => {
       } catch (e) {
         return json(res, 200, {
           ok: false,
+          base,
           fingerprint,
           model,
           error: String(e.message || e),
