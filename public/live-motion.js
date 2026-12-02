@@ -111,6 +111,23 @@
     return union > 0 ? inter / union : 0;
   }
 
+  /** Distância entre centros normalizada pela maior dimensão (0 = mesmo centro). */
+  function centerNear(a, b) {
+    const d = Math.hypot(
+      a.x + a.w / 2 - (b.x + b.w / 2),
+      a.y + a.h / 2 - (b.y + b.h / 2)
+    );
+    const scale = Math.max(a.w, a.h, b.w, b.h, 1);
+    return d / scale;
+  }
+
+  // Mesma pessoa se a caixa sobrepõe ou se o centro está dentro de ~half corpo.
+  // Sem isso, a caixa do TokenHub (2–6 s atrás) não casa com a pessoa que andou
+  // e o detector cria uma segunda caixa por cima.
+  function samePerson(a, b) {
+    return boxIoU(a, b) >= 0.2 || centerNear(a, b) <= 0.5;
+  }
+
   class LiveMotionTracker {
     constructor() {
       this.canvas = document.createElement("canvas");
@@ -160,12 +177,14 @@
       const ALPHA = 0.55;
       for (const b of boxes) {
         let best = null;
-        let bestIou = 0.2;
+        let bestScore = -1;
         for (const t of this.local.values()) {
           if (claimed.has(t.trackId)) continue;
-          const v = boxIoU(t, b);
-          if (v > bestIou) {
-            bestIou = v;
+          if (!samePerson(t, b)) continue;
+          // prioriza sobreposição; empate desempata pelo centro mais próximo
+          const score = boxIoU(t, b) - centerNear(t, b) * 0.1;
+          if (score > bestScore) {
+            bestScore = score;
             best = t;
           }
         }
@@ -186,7 +205,7 @@
       for (const b of pending) {
         let overlaps = false;
         for (const t of this.local.values()) {
-          if (boxIoU(t, b) >= 0.25) {
+          if (boxIoU(t, b) >= 0.25 || centerNear(t, b) <= 0.5) {
             overlaps = true;
             break;
           }

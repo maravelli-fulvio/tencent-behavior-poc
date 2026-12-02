@@ -397,7 +397,15 @@
       hls = null;
     }
     if (window.Hls && Hls.isSupported()) {
-      hls = new Hls({ enableWorker: true, lowLatencyMode: true });
+      // Segmentos de ~4 s: começar a 1 segmento da borda e acelerar para
+      // alcançar o vivo, em vez de atrasar ~20 s como o padrão.
+      hls = new Hls({
+        enableWorker: true,
+        lowLatencyMode: true,
+        liveSyncDurationCount: 1,
+        liveMaxLatencyDurationCount: 3,
+        maxLiveSyncPlaybackRate: 1.5,
+      });
       hls.loadSource(url);
       hls.attachMedia(video);
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
