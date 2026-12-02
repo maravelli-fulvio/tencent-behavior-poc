@@ -802,7 +802,7 @@
   // análises). Não substitui o TokenHub: só preenche lacunas do rastreador.
   const LOCAL_DET_MS = 250;
   const LOCAL_DET_MIN_SCORE = 0.32;
-  const LOCAL_OBJ_MIN_SCORE = 0.22;
+  const LOCAL_OBJ_MIN_SCORE = 0.1; // diagnóstico de cadeiras (voltar para ~0.22 depois)
   // cada recorte roda a cada ~2 s; a caixa de objeto precisa sobreviver a esse ciclo
   const OBJ_TTL_MS = 3500;
   const OBJ_PT = {
@@ -985,15 +985,14 @@
       st[key].persons += boxes.length;
       st[key].objs += objs.length;
       window.__det = { mode: key, live: liveObjs.length };
-      window.__lastPreds = preds
-        .filter((p) => p.class !== "person")
-        .slice(0, 25)
-        .map((p) => ({
-          c: p.class,
-          s: +p.score.toFixed(2),
-          b: p.bbox.map((n) => Math.round(n)),
-          t: key,
-        }));
+      // registro rolante de cadeiras/sofás (diagnóstico de limiar)
+      const log = (window.__chairLog = window.__chairLog || []);
+      for (const p of preds) {
+        if (p.class === "chair" || p.class === "couch") {
+          log.push({ c: p.class, s: +p.score.toFixed(2), b: p.bbox.map((n) => Math.round(n)), t: key });
+        }
+      }
+      if (log.length > 80) log.splice(0, log.length - 80);
       if (res.matched || res.added) {
         hasFirstBox = true;
         mergeDisplayPeople();
