@@ -985,6 +985,15 @@
       st[key].persons += boxes.length;
       st[key].objs += objs.length;
       window.__det = { mode: key, live: liveObjs.length };
+      window.__lastPreds = preds
+        .filter((p) => p.class !== "person")
+        .slice(0, 25)
+        .map((p) => ({
+          c: p.class,
+          s: +p.score.toFixed(2),
+          b: p.bbox.map((n) => Math.round(n)),
+          t: key,
+        }));
       if (res.matched || res.added) {
         hasFirstBox = true;
         mergeDisplayPeople();
