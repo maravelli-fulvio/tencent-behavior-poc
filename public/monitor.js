@@ -862,9 +862,13 @@
     [0.6, 0.0, 0.4, 0.6],
     // centro da sala: cadeira do meio (entre as mesas)
     [0.25, 0.25, 0.5, 0.5],
+    // entrada do Office (canto superior esquerdo): pessoas pequenas e distantes, zoom 2×
+    [0.0, 0.0, 0.35, 0.5, 2],
   ];
+  // recortes que também detectam pessoa → score mínimo
+  const CROP_PERSON_MIN = { 3: 0.45, 5: 0.28 };
   const CROP_SCALE = 1.5;
-  const TILE_SEQ = [-1, 0, -2, 1, -1, 2, -3, 3, -1, 0, -4, 1, -5, 2, -6, 3];
+  const TILE_SEQ = [-1, 0, -2, 1, -1, 2, -3, 3, -1, 0, -4, 1, -5, 2, -6, 3, -7, 0];
   let detMode = 0;
   let topCanvas = null;
 
@@ -986,7 +990,7 @@
           const c = CROPS[-step - 2];
           rect = [c[0], c[1], c[2], c[3]];
           cropRect = rect;
-          sc = CROP_SCALE;
+          sc = c[4] || CROP_SCALE;
         } else {
           rect = [TILES[step][0], TILES[step][1], TILE_SIZE, TILE_SIZE];
         }
@@ -1018,7 +1022,8 @@
           if (cropRect) {
             // pessoa só do recorte topo-direita (entrada), com score alto; nos outros
             // recortes o encosto da cadeira vira "pessoa" falsa
-            if (-step - 2 !== 3 || p.score < 0.45) continue;
+            const minScore = CROP_PERSON_MIN[-step - 2];
+            if (minScore === undefined || p.score < minScore) continue;
             // no recorte, pessoa cortada pela borda não é confiável: descarta
             const m = 0.4;
             const x0 = cropRect[0] * 100, y0 = cropRect[1] * 100;
@@ -1039,6 +1044,8 @@
             if (p.score < 0.22 || box.w < 0.6 || box.h < 1) continue;
             // mesa/parede escura do canto direito vira "monitor" falso
             if (p.class === "tv" && box.x > 86 && box.y < 62) continue;
+            // parede acima da ruiva (lado direito): sem monitor ali, só do centro para a esquerda
+            if (p.class === "tv" && box.x + box.w / 2 > 76 && box.y + box.h < 66) continue;
             const maxArea = box.y < 35 ? 120 : 450;
             if (box.w > 25 || box.h > 30 || box.w * box.h > maxArea) continue;
           }
