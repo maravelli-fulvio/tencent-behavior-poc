@@ -802,7 +802,7 @@
   // análises). Não substitui o TokenHub: só preenche lacunas do rastreador.
   const LOCAL_DET_MS = 250;
   const LOCAL_DET_MIN_SCORE = 0.32;
-  const LOCAL_OBJ_MIN_SCORE = 0.22;
+  const LOCAL_OBJ_MIN_SCORE = 0.18;
   // cada recorte roda a cada ~2 s; a caixa de objeto precisa sobreviver a esse ciclo
   const OBJ_TTL_MS = 3500;
   // Só o que importa para o monitoramento: cadeira, monitor e notebook.
@@ -964,7 +964,8 @@
         } else if (OBJ_PT[p.class]) {
           if (p.class === "chair") {
             // cadeiras da frente são grandes; limite só contra falso positivo absurdo
-            if (p.score < 0.3 || box.w < 1.5 || box.w > 35 || box.h > 45 || box.w * box.h > 900) continue;
+            // limiar baixo: cadeiras vazias no meio da sala têm score ~0.2–0.3
+            if (p.score < 0.18 || box.w < 1.5 || box.w > 35 || box.h > 45 || box.w * box.h > 900) continue;
           } else {
             // monitor/notebook: no fundo (topo do frame) são pequenos; caixa gigante
             // = várias telas juntas (falso positivo)
