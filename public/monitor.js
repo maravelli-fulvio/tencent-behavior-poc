@@ -97,7 +97,7 @@
     const labelH = person ? 13 : 11;
     ctx.save();
     // pessoas: traço fino e nítido; objetos: traço fino e translúcido
-    ctx.globalAlpha = stale ? 0.4 : person ? 1 : 0.55;
+    ctx.globalAlpha = stale ? 0.4 : person ? 1 : 0.8;
     ctx.strokeStyle = color;
     ctx.lineWidth = person ? 1.5 : 1;
     if (predicted || stale) ctx.setLineDash([3, 2]);
@@ -966,8 +966,10 @@
           boxes.push(box);
         } else if (OBJ_PT[p.class]) {
           if (box.w < 0.6 || box.h < 1) continue;
-          // caixa gigante = várias telas/cadeiras juntas num falso positivo
-          if (box.w > 20 || box.h > 28 || box.w * box.h > 260) continue;
+          // caixa gigante = várias telas juntas (falso positivo). No fundo (topo do
+          // frame) objeto é pequeno; na frente pode ser maior (monitor/notebook/cadeira).
+          const maxArea = box.y < 35 ? 120 : 450;
+          if (box.w > 25 || box.h > 30 || box.w * box.h > maxArea) continue;
           objs.push({ ...box, label: OBJ_PT[p.class] });
         }
       }
