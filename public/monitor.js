@@ -959,6 +959,10 @@
         );
       }
       localDetector = await window.cocoSsd.load({ base: "mobilenet_v2" });
+      // só depois de algumas detecções as caixas passam a exigir confirmação do detector
+      setTimeout(() => {
+        motion.detectorReady = true;
+      }, 4000);
     } catch (err) {
       console.warn("detector local:", err && err.message ? err.message : err);
     }

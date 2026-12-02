@@ -152,6 +152,7 @@
       this.updates = 0;
       this.lastUpdateTs = 0;
       this.nextLocalId = LOCAL_ID_BASE;
+      this.detectorReady = false;
     }
 
     /**
@@ -423,6 +424,8 @@
       const nowMs = Date.now();
       const shown = [...this.local.values()].filter(
         (t) =>
+          // detector local ainda carregando (ou indisponível): mostra o que o TokenHub lista
+          !this.detectorReady ||
           t.origin === "local" ||
           (t.detAt && nowMs - t.detAt <= SERVER_BOX_FRESH_MS) ||
           (t.trackedAt &&
