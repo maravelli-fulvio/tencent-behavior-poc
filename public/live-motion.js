@@ -103,6 +103,7 @@
   const LOCAL_MAX_MISSES = 8;
   const LOCAL_MAX_AGE_MS = 3000;
   const SERVER_BOX_FRESH_MS = 1500;
+  const SERVER_TRACK_HOLD_MS = 6000;
   const LOCAL_DET_GRACE_MS = 1500;
   const MAX_DRIFT_PCT = 5;
 
@@ -129,6 +130,14 @@
   // e o detector cria uma segunda caixa por cima.
   function samePerson(a, b) {
     return boxIoU(a, b) >= 0.2 || centerNear(a, b) <= 0.5;
+  }
+
+  // Casamento detecção → track. Caixa local é estrita: duas pessoas lado a lado
+  // não podem puxar a mesma caixa (senão viram "uma caixa grande para as 2").
+  // Caixa do servidor (atrasada) mantém margem maior.
+  function matchesTrack(t, b) {
+    const lim = t.origin === "local" ? 0.3 : 0.5;
+    return boxIoU(t, b) >= 0.25 || centerNear(t, b) <= lim;
   }
 
   class LiveMotionTracker {
@@ -184,7 +193,7 @@
         let bestScore = -1;
         for (const t of this.local.values()) {
           if (claimed.has(t.trackId)) continue;
-          if (!samePerson(t, b)) continue;
+          if (!matchesTrack(t, b)) continue;
           // prioriza sobreposição; empate desempata pelo centro mais próximo
           const score = boxIoU(t, b) - centerNear(t, b) * 0.1;
           if (score > bestScore) {
@@ -213,7 +222,9 @@
       for (const b of pending) {
         let overlaps = false;
         for (const t of this.local.values()) {
-          if (boxIoU(t, b) >= 0.25 || centerNear(t, b) <= 0.5) {
+          // só bloqueia duplicata real; pessoa nova ao lado de outra ganha caixa própria
+          const lim = t.origin === "local" ? 0.25 : 0.4;
+          if (boxIoU(t, b) >= 0.3 || centerNear(t, b) <= lim) {
             overlaps = true;
             break;
           }
@@ -337,6 +348,7 @@
         t.y = clamp(ny, 0, 100 - t.h);
         t.live = true;
         t.misses = 0;
+        t.trackedAt = now;
         t.updatedAt = now;
         this.updates += 1;
         this.lastUpdateTs = now;
@@ -365,18 +377,34 @@
         }
       }
 
+      // duas caixas locais no mesmo corpo: fica só a mais antiga
+      const locals = [...this.local.values()]
+        .filter((t) => t.origin === "local")
+        .sort((a, b) => a.trackId - b.trackId);
+      for (let i = 0; i < locals.length; i++) {
+        for (let j = i + 1; j < locals.length; j++) {
+          if (!this.local.has(locals[j].trackId)) continue;
+          if (boxIoU(locals[i], locals[j]) >= 0.6) this.local.delete(locals[j].trackId);
+        }
+      }
+
       this.prevGray = gray;
       return moved;
     }
 
     list() {
-      // Caixa do servidor (TokenHub) só aparece se uma detecção ao vivo a
-      // confirmou recentemente; senão ela está no frame antigo e fica "estática".
+      // Caixa do servidor (TokenHub): mostra se uma detecção a confirmou nos
+      // últimos 1,5 s, ou se o template ainda a segue (ruiva parada) até 6 s
+      // desde a última detecção. Assim ela não some do nada.
       const nowMs = Date.now();
       const shown = [...this.local.values()].filter(
         (t) =>
           t.origin === "local" ||
-          (t.detAt && nowMs - t.detAt <= SERVER_BOX_FRESH_MS)
+          (t.detAt && nowMs - t.detAt <= SERVER_BOX_FRESH_MS) ||
+          (t.trackedAt &&
+            nowMs - t.trackedAt <= 1000 &&
+            t.detAt &&
+            nowMs - t.detAt <= SERVER_TRACK_HOLD_MS)
       );
       return shown.map((t) => ({
         trackId: t.trackId,

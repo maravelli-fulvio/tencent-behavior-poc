@@ -359,7 +359,8 @@
         (b.live ? 1 : 0) - (a.live ? 1 : 0) || b.w * b.h - a.w * a.h
     );
     ordered.forEach((p) => {
-      if (drawn.some((q) => overlapMinPct(p, q) >= 0.4 || centerNearPct(p, q) <= 0.35)) return;
+      // só some caixa duplicada do mesmo corpo; pessoa perto/parcialmente atrás de outra continua com caixa
+      if (drawn.some((q) => iouPct(p, q) >= 0.5)) return;
       drawn.push(p);
       const inDoor = doorTrack.get(p.trackId)?.inside;
       const lab = inDoor ? `${personLabel(p)} · PORTA` : personLabel(p);
@@ -805,7 +806,7 @@
   // análises). Não substitui o TokenHub: só preenche lacunas do rastreador.
   const LOCAL_DET_MS = 250;
   const LOCAL_DET_MIN_SCORE = 0.32;
-  const LOCAL_OBJ_MIN_SCORE = 0.18;
+  const LOCAL_OBJ_MIN_SCORE = 0.12;
   // cada recorte roda a cada ~2 s; a caixa de objeto precisa sobreviver a esse ciclo
   const OBJ_TTL_MS = 3500;
   // Só o que importa para o monitoramento: cadeira, monitor e notebook.
@@ -968,7 +969,8 @@
           if (p.class === "chair") {
             // cadeiras da frente são grandes; limite só contra falso positivo absurdo
             // limiar baixo: cadeiras vazias no meio da sala têm score ~0.2–0.3
-            if (p.score < 0.18 || box.w < 1.5 || box.w > 35 || box.h > 45 || box.w * box.h > 900) continue;
+            // cadeira vazia atrás da mesa (ex.: vermelha no centro-direita) fica ~0.12–0.2
+            if (p.score < 0.12 || box.w < 1.5 || box.w > 35 || box.h > 45 || box.w * box.h > 900) continue;
           } else {
             // monitor/notebook: no fundo (topo do frame) são pequenos; caixa gigante
             // = várias telas juntas (falso positivo)
