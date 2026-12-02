@@ -103,6 +103,14 @@
   const LOCAL_MAX_MISSES = 8;
   const LOCAL_MAX_AGE_MS = 3000;
 
+  function boxIoU(a, b) {
+    const ix = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x));
+    const iy = Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+    const inter = ix * iy;
+    const union = a.w * a.h + b.w * b.h - inter;
+    return union > 0 ? inter / union : 0;
+  }
+
   class LiveMotionTracker {
     constructor() {
       this.canvas = document.createElement("canvas");
@@ -137,6 +145,57 @@
         misses: 0,
       });
       return id;
+    }
+
+    /**
+     * Detector local (≈4 Hz): casa cada caixa detectada com um track existente
+     * (servidor ou local) e puxa a posição/tamanho em direção à detecção.
+     * Sem casamento → nova caixa local. Isso faz a caixa seguir a pessoa de
+     * verdade, sem depender da análise TokenHub.
+     * boxes: [{x,y,w,h}] em % do vídeo.
+     */
+    applyDetections(boxes, now) {
+      const claimed = new Set();
+      const pending = [];
+      const ALPHA = 0.55;
+      for (const b of boxes) {
+        let best = null;
+        let bestIou = 0.2;
+        for (const t of this.local.values()) {
+          if (claimed.has(t.trackId)) continue;
+          const v = boxIoU(t, b);
+          if (v > bestIou) {
+            bestIou = v;
+            best = t;
+          }
+        }
+        if (best) {
+          claimed.add(best.trackId);
+          best.x = best.x * (1 - ALPHA) + b.x * ALPHA;
+          best.y = best.y * (1 - ALPHA) + b.y * ALPHA;
+          best.w = best.w * (1 - ALPHA) + b.w * ALPHA;
+          best.h = best.h * (1 - ALPHA) + b.h * ALPHA;
+          best.live = true;
+          best.misses = 0;
+          best.updatedAt = now;
+        } else {
+          pending.push(b);
+        }
+      }
+      let added = 0;
+      for (const b of pending) {
+        let overlaps = false;
+        for (const t of this.local.values()) {
+          if (boxIoU(t, b) >= 0.25) {
+            overlaps = true;
+            break;
+          }
+        }
+        if (overlaps) continue;
+        this.addLocal(b);
+        added += 1;
+      }
+      return { matched: claimed.size, added };
     }
 
     syncFromServer(people, serverTs) {

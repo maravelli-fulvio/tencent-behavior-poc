@@ -114,8 +114,7 @@
     ctx.restore();
   }
 
-  function drawZone(ctx, rect, poly, hit) {
-    if (!poly || poly.length < 3) return;
+  function doorPath(ctx, rect, poly) {
     ctx.beginPath();
     poly.forEach((pt, i) => {
       const p = pctToCanvas(pt, rect);
@@ -123,18 +122,131 @@
       else ctx.lineTo(p.x, p.y);
     });
     ctx.closePath();
+  }
+
+  /** Contorno da porta: pontilhado animado livre; sólido + pulsando quando há alguém dentro. */
+  function drawZone(ctx, rect, poly, hit) {
+    if (!poly || poly.length < 3) return;
+    const t = performance.now();
+    const pulse = 0.5 + 0.5 * Math.sin(t / 160);
+    doorPath(ctx, rect, poly);
+    ctx.fillStyle = hit
+      ? `rgba(231, 76, 60, ${0.16 + 0.2 * pulse})`
+      : "rgba(231, 76, 60, 0.05)";
+    ctx.fill();
+    ctx.save();
     ctx.strokeStyle = COLORS.zona;
-    ctx.lineWidth = hit ? 1.75 : 1;
-    ctx.stroke();
+    ctx.lineJoin = "round";
     if (hit) {
-      ctx.fillStyle = "rgba(231, 76, 60, 0.14)";
-      ctx.fill();
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([]);
+    } else {
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([7, 5]);
+      ctx.lineDashOffset = -(t / 70) % 12;
     }
+    doorPath(ctx, rect, poly);
+    ctx.stroke();
+    ctx.restore();
+
     const a = pctToCanvas(poly[0], rect);
-    ctx.font = "11px IBM Plex Sans, sans-serif";
-    ctx.fillStyle = COLORS.zona;
-    const labelY = Math.max(rect.top + 12, a.y + 14);
-    ctx.fillText(hit ? "porta · HIT" : "área restrita · porta", a.x + 4, labelY);
+    const label = hit ? "PORTA · ALGUÉM DENTRO" : "área restrita · porta";
+    ctx.font = "600 11px IBM Plex Sans, sans-serif";
+    const tw = ctx.measureText(label).width + 10;
+    const ty = Math.max(rect.top + 4, a.y + 4);
+    ctx.fillStyle = hit ? COLORS.zona : "rgba(10,14,20,0.75)";
+    ctx.fillRect(a.x - 2, ty, tw, 16);
+    ctx.fillStyle = "#fff";
+    ctx.fillText(label, a.x + 3, ty + 12);
+  }
+
+  function drawBanner(ctx, rect, text) {
+    ctx.save();
+    ctx.font = "600 13px IBM Plex Sans, sans-serif";
+    const tw = ctx.measureText(text).width + 22;
+    const x = rect.left + rect.w / 2 - tw / 2;
+    const y = rect.top + rect.h - 38;
+    ctx.fillStyle = "rgba(231, 76, 60, 0.92)";
+    ctx.fillRect(x, y, tw, 26);
+    ctx.fillStyle = "#fff";
+    ctx.fillText(text, x + 11, y + 17);
+    ctx.restore();
+  }
+
+  // ── Porta: entrou/saiu ao vivo (pé da caixa dentro do contorno) ───────
+  const DOOR_CONFIRM = 2;
+  const DOOR_ALERT_COOLDOWN_MS = 4000;
+  const DOOR_BANNER_MS = 4000;
+  const doorTrack = new Map();
+  let doorHot = false;
+  let doorBannerUntil = 0;
+  let doorBannerText = "";
+
+  function pointInPct(px, py, poly) {
+    let inside = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const xi = poly[i].x;
+      const yi = poly[i].y;
+      const xj = poly[j].x;
+      const yj = poly[j].y;
+      if (yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) {
+        inside = !inside;
+      }
+    }
+    return inside;
+  }
+
+  function addDoorLog(kind, p) {
+    const list = $("doorLog");
+    if (!list) return;
+    const empty = list.querySelector(".empty-row");
+    if (empty) empty.remove();
+    const li = document.createElement("li");
+    const t = document.createElement("div");
+    t.className = "t";
+    const d = new Date();
+    const pad = (n) => String(n).padStart(2, "0");
+    t.textContent = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    const s = document.createElement("div");
+    s.textContent = `${kind === "entrou" ? "⚠ entrou" : "↩ saiu"} · ${personLabel(p)}`;
+    li.append(t, s);
+    list.prepend(li);
+    while (list.children.length > 30) list.removeChild(list.lastChild);
+  }
+
+  function updateDoorAlerts() {
+    if (!zone || zone.length < 3) return;
+    const now = Date.now();
+    const seen = new Set();
+    let anyInside = false;
+    for (const p of motion.list()) {
+      if (p.ageSec > 3) continue;
+      seen.add(p.trackId);
+      const isIn = pointInPct(p.x + p.w / 2, p.y + p.h, zone);
+      const st = doorTrack.get(p.trackId) || { inside: false, n: 0, lastAlert: 0 };
+      if (isIn === st.inside) st.n = 0;
+      else st.n += 1;
+      if (st.n >= DOOR_CONFIRM) {
+        st.inside = isIn;
+        st.n = 0;
+        if (isIn) {
+          if (now - st.lastAlert > DOOR_ALERT_COOLDOWN_MS) {
+            st.lastAlert = now;
+            addDoorLog("entrou", p);
+            doorBannerText = `⚠ ENTROU NA ÁREA RESTRITA · ${personLabel(p)}`;
+            doorBannerUntil = now + DOOR_BANNER_MS;
+          }
+        } else {
+          addDoorLog("saiu", p);
+        }
+      }
+      doorTrack.set(p.trackId, st);
+      if (st.inside) anyInside = true;
+    }
+    for (const id of [...doorTrack.keys()]) {
+      if (!seen.has(id)) doorTrack.delete(id);
+    }
+    doorHot = anyInside;
   }
 
   function personLabel(p) {
@@ -197,7 +309,7 @@
       return;
     }
 
-    drawZone(octx, rect, zone, !!serverTracks.zoneLiveHit);
+    drawZone(octx, rect, zone, doorHot || !!serverTracks.zoneLiveHit);
 
     if (!hasFirstBox) {
       paintCount++;
@@ -214,11 +326,15 @@
       );
 
     displayPeople.forEach((p) => {
-      drawBox(octx, rect, p, COLORS.pessoa, personLabel(p), {
+      const inDoor = doorTrack.get(p.trackId)?.inside;
+      const lab = inDoor ? `${personLabel(p)} · PORTA` : personLabel(p);
+      drawBox(octx, rect, p, inDoor ? COLORS.zona : COLORS.pessoa, lab, {
         predicted: !!p.predicted && !p.live,
         stale: !!p.stale,
       });
     });
+
+    if (Date.now() < doorBannerUntil) drawBanner(octx, rect, doorBannerText);
 
     paintCount++;
     const elapsed = performance.now() - paintWindowStart;
@@ -441,6 +557,7 @@
   async function motionTick() {
     if (!videoAvailable || video.readyState < 2) return;
     const moved = motion.tick(video);
+    updateDoorAlerts();
     if (moved.length) {
       posUpdateCount += moved.length;
       mergeDisplayPeople();
@@ -641,9 +758,8 @@
   // ── Detector local (COCO-SSD no navegador) ─────────────────────────────
   // Cria caixa para pessoa que o TokenHub ainda não listou (entrou/saiu entre
   // análises). Não substitui o TokenHub: só preenche lacunas do rastreador.
-  const LOCAL_DET_MS = 350;
+  const LOCAL_DET_MS = 250;
   const LOCAL_DET_MIN_SCORE = 0.45;
-  const LOCAL_DET_MAX_IOU = 0.25;
   let localDetector = null;
   let localDetBusy = false;
 
@@ -675,18 +791,6 @@
     }
   }
 
-  function boxIoUPct(a, b) {
-    const ax2 = a.x + a.w;
-    const ay2 = a.y + a.h;
-    const bx2 = b.x + b.w;
-    const by2 = b.y + b.h;
-    const ix = Math.max(0, Math.min(ax2, bx2) - Math.max(a.x, b.x));
-    const iy = Math.max(0, Math.min(ay2, by2) - Math.max(a.y, b.y));
-    const inter = ix * iy;
-    const union = a.w * a.h + b.w * b.h - inter;
-    return union > 0 ? inter / union : 0;
-  }
-
   async function localDetectTick() {
     if (localDetBusy || !localDetector) return;
     if (!videoAvailable || video.readyState < 2) return;
@@ -696,8 +800,7 @@
     localDetBusy = true;
     try {
       const preds = await localDetector.detect(video, 12, LOCAL_DET_MIN_SCORE);
-      const known = motion.list();
-      let added = 0;
+      const boxes = [];
       for (const p of preds) {
         if (p.class !== "person") continue;
         const [bx, by, bw, bh] = p.bbox;
@@ -708,13 +811,10 @@
           h: (bh / vh) * 100,
         };
         if (box.w < 0.8 || box.h < 2) continue;
-        const dup = known.some((k) => boxIoUPct(box, k) >= LOCAL_DET_MAX_IOU);
-        if (dup) continue;
-        motion.addLocal(box);
-        known.push({ ...box, trackId: -1 });
-        added += 1;
+        boxes.push(box);
       }
-      if (added) {
+      const res = motion.applyDetections(boxes, Date.now());
+      if (res.matched || res.added) {
         hasFirstBox = true;
         mergeDisplayPeople();
         updateCountChip();

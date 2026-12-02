@@ -36,11 +36,13 @@ const PLAY_HLS_FALLBACK =
 const CAMERA_ID = process.env.CAMERA_ID || "noxtec-cam01";
 
 // Porta "Copa" entre batentes (topo → soleira visível; corta antes das mesas)
+// Contorno da porta da Copa (frame 960x540 da câmera noxtec-cam01): batentes
+// esquerdo/direito e linha do piso. Em % do frame.
 const DEFAULT_ZONE = [
-  { x: 61, y: 6 },
-  { x: 72, y: 6 },
-  { x: 73, y: 36 },
-  { x: 60, y: 36 },
+  { x: 60.4, y: 0.5 },
+  { x: 72.3, y: 0.5 },
+  { x: 72.2, y: 36.7 },
+  { x: 60.4, y: 38.1 },
 ];
 
 const ZONE_FILE = path.join(DATA, `zone-${CAMERA_ID}.json`);
@@ -70,7 +72,12 @@ function loadZone() {
     if (fs.existsSync(ZONE_FILE)) {
       const j = JSON.parse(fs.readFileSync(ZONE_FILE, "utf8"));
       if (Array.isArray(j.polygon) && j.polygon.length >= 3) {
-        if (!isBadDoorZone(j.polygon)) return j.polygon;
+        // retângulo antigo (61,6 … 60,36) foi substituído pelo contorno da porta
+        const legacy =
+          j.polygon.length === 4 &&
+          Number(j.polygon[0].x) === 61 &&
+          Number(j.polygon[0].y) === 6;
+        if (!legacy && !isBadDoorZone(j.polygon)) return j.polygon;
       }
     }
   } catch (_) {}
