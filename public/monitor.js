@@ -966,6 +966,8 @@
           boxes.push(box);
         } else if (OBJ_PT[p.class]) {
           if (box.w < 0.6 || box.h < 1) continue;
+          // caixa gigante = várias telas/cadeiras juntas num falso positivo
+          if (box.w > 20 || box.h > 28 || box.w * box.h > 260) continue;
           objs.push({ ...box, label: OBJ_PT[p.class] });
         }
       }
