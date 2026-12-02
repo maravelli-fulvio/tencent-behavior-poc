@@ -103,6 +103,7 @@
   const LOCAL_MAX_MISSES = 8;
   const LOCAL_MAX_AGE_MS = 3000;
   const SERVER_BOX_FRESH_MS = 1500;
+  const LOCAL_DET_GRACE_MS = 1500;
 
   function boxIoU(a, b) {
     const ix = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x));
@@ -159,6 +160,7 @@
         label: "pessoa",
         anchorMs: 0,
         updatedAt: Date.now(),
+        detAt: Date.now(),
         live: true,
         misses: 0,
       });
@@ -343,9 +345,15 @@
       }
 
       // caixas locais: some quando perde o alvo ou fica velha sem atualização
+      // Caixa local só vive se a detecção ainda a confirma: sem isso o template
+      // arrasta a caixa para uma cadeira/monitor parecido e ela vira fantasma.
       for (const [id, t] of [...this.local.entries()]) {
         if (t.origin !== "local") continue;
-        if (t.misses > LOCAL_MAX_MISSES || now - t.updatedAt > LOCAL_MAX_AGE_MS) {
+        if (
+          t.misses > LOCAL_MAX_MISSES ||
+          now - t.updatedAt > LOCAL_MAX_AGE_MS ||
+          now - (t.detAt || 0) > LOCAL_DET_GRACE_MS
+        ) {
           this.local.delete(id);
         }
       }
