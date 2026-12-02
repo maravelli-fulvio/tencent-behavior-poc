@@ -804,7 +804,7 @@
   // Cria caixa para pessoa que o TokenHub ainda não listou (entrou/saiu entre
   // análises). Não substitui o TokenHub: só preenche lacunas do rastreador.
   const LOCAL_DET_MS = 250;
-  const LOCAL_DET_MIN_SCORE = 0.45;
+  const LOCAL_DET_MIN_SCORE = 0.32;
   const LOCAL_OBJ_MIN_SCORE = 0.22;
   // cada recorte roda a cada ~2 s; a caixa de objeto precisa sobreviver a esse ciclo
   const OBJ_TTL_MS = 3500;
