@@ -1251,7 +1251,7 @@
     } catch (e) {
       yoloStats.err = String(e && e.message ? e.message : e);
     } finally {
-      setTimeout(yoloLoop, yoloReady ? 14 : 400);
+      setTimeout(yoloLoop, yoloReady ? 2 : 400);
     }
   }
 
@@ -1264,7 +1264,8 @@
     try {
       await localDetectTick();
     } finally {
-      setTimeout(detLoop, 0);
+      // objetos são quase estáticos: com YOLO ativo, COCO roda devagar e deixa a GPU para pessoas
+      setTimeout(detLoop, yoloReady ? 320 : 0);
     }
   }
   detLoop();
