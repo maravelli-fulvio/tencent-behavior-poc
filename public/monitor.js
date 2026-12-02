@@ -921,6 +921,14 @@
       }
       const res = motion.applyDetections(boxes, Date.now());
       mergeLiveObjs(objs, Date.now());
+      window.__det = {
+        mode: topMode ? "top" : "full",
+        raw: preds.length,
+        rawClasses: [...new Set(preds.map((p) => p.class))].slice(0, 12),
+        persons: boxes.length,
+        objs: objs.length,
+        live: liveObjs.length,
+      };
       if (res.matched || res.added) {
         hasFirstBox = true;
         mergeDisplayPeople();
