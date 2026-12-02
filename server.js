@@ -424,7 +424,7 @@ function pushPassageEvent(cross, frame) {
     type: cross.direction === "enter" ? "zone_enter" : "zone_exit",
     direction: cross.direction,
     ts: cross.ts,
-    detail: `pessoa #${cross.trackId} · ${direction}${cross.action ? ` · ${cross.action}` : ""}`,
+    detail: `${cross.trackId >= 90000 ? "pessoa (detector)" : `pessoa #${cross.trackId}`} · ${direction}${cross.action ? ` · ${cross.action}` : ""}`,
     trackId: cross.trackId,
     frameId,
     imageUrl: frameId ? `/api/frames/${frameId}.jpg` : null,
@@ -1048,6 +1048,37 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === "GET" && p === "/api/zone") {
       return json(res, 200, { cameraId: CAMERA_ID, polygon: state.zone });
+    }
+
+    /** Passagem detectada no navegador (caixa do TokenHub ou do detector local). */
+    if (req.method === "POST" && p === "/api/door-event") {
+      const raw = JSON.parse((await readBody(req)).toString("utf8") || "{}");
+      const direction = raw.direction === "exit" ? "exit" : "enter";
+      const trackId = Number(raw.trackId);
+      const nowMs = Date.now();
+      if (!Number.isFinite(trackId)) {
+        return json(res, 400, { ok: false, error: "trackId inválido" });
+      }
+      const dup = state.events.some(
+        (e) =>
+          e.trackId === trackId &&
+          e.direction === direction &&
+          nowMs - Date.parse(e.ts) < 5000
+      );
+      if (!dup) {
+        pushPassageEvent(
+          {
+            direction,
+            trackId,
+            action: String(raw.action || "").slice(0, 20),
+            ts: new Date(nowMs).toISOString(),
+            cx: Number(raw.cx) || null,
+            cy: Number(raw.cy) || null,
+          },
+          state.lastFrame
+        );
+      }
+      return json(res, 200, { ok: true, deduped: dup });
     }
 
     if (req.method === "PUT" && p === "/api/zone") {

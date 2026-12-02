@@ -196,7 +196,22 @@
     return inside;
   }
 
+  function postDoorEvent(kind, p) {
+    fetch("/api/door-event", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        direction: kind === "entrou" ? "enter" : "exit",
+        trackId: p.trackId,
+        action: p.action || "",
+        cx: p.x + p.w / 2,
+        cy: p.y + p.h,
+      }),
+    }).catch(() => {});
+  }
+
   function addDoorLog(kind, p) {
+    postDoorEvent(kind, p);
     const list = $("doorLog");
     if (!list) return;
     const empty = list.querySelector(".empty-row");
