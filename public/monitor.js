@@ -802,16 +802,13 @@
   // análises). Não substitui o TokenHub: só preenche lacunas do rastreador.
   const LOCAL_DET_MS = 250;
   const LOCAL_DET_MIN_SCORE = 0.32;
-  const LOCAL_OBJ_MIN_SCORE = 0.1; // diagnóstico de cadeiras (voltar para ~0.22 depois)
+  const LOCAL_OBJ_MIN_SCORE = 0.22;
   // cada recorte roda a cada ~2 s; a caixa de objeto precisa sobreviver a esse ciclo
   const OBJ_TTL_MS = 3500;
-  const OBJ_PT = {
-    chair: "cadeira", tv: "monitor", laptop: "notebook", keyboard: "teclado",
-    mouse: "mouse", "cell phone": "celular", couch: "sofá", "potted plant": "planta",
-    cup: "copo", bottle: "garrafa", backpack: "mochila", handbag: "bolsa",
-    book: "livro", clock: "relógio", bench: "banco", suitcase: "mala",
-    umbrella: "guarda-chuva", vase: "vaso", bowl: "tigela",
-  };
+  // Só o que importa para o monitoramento: cadeira, monitor e notebook.
+  const OBJ_PT = { chair: "cadeira", tv: "monitor", laptop: "notebook" };
+  const NEW_PERSON_ANALYZE_MS = 15000;
+  let lastNewPersonAnalyze = 0;
   let localDetector = null;
   let localDetBusy = false;
   // -1 = frame inteiro; 0..3 = recortes 2×2 (fração x,y do canto superior esquerdo)
@@ -965,16 +962,26 @@
           if (box.w < 0.8 || box.h < 2) continue;
           boxes.push(box);
         } else if (OBJ_PT[p.class]) {
-          if (box.w < 0.6 || box.h < 1) continue;
-          // caixa gigante = várias telas juntas (falso positivo). No fundo (topo do
-          // frame) objeto é pequeno; na frente pode ser maior (monitor/notebook/cadeira).
-          const maxArea = box.y < 35 ? 120 : 450;
-          if (box.w > 25 || box.h > 30 || box.w * box.h > maxArea) continue;
+          if (p.class === "chair") {
+            // cadeiras da frente são grandes; limite só contra falso positivo absurdo
+            if (p.score < 0.3 || box.w < 1.5 || box.w > 35 || box.h > 45 || box.w * box.h > 900) continue;
+          } else {
+            // monitor/notebook: no fundo (topo do frame) são pequenos; caixa gigante
+            // = várias telas juntas (falso positivo)
+            if (p.score < 0.22 || box.w < 0.6 || box.h < 1) continue;
+            const maxArea = box.y < 35 ? 120 : 450;
+            if (box.w > 25 || box.h > 30 || box.w * box.h > maxArea) continue;
+          }
           objs.push({ ...box, label: OBJ_PT[p.class] });
         }
       }
       const res = motion.applyDetections(boxes, Date.now());
       mergeLiveObjs(objs, Date.now());
+      // pessoa nova no detector: pede uma análise agora (identidade/postura do frame atual)
+      if (res.added > 0 && !busy && Date.now() - lastNewPersonAnalyze > NEW_PERSON_ANALYZE_MS) {
+        lastNewPersonAnalyze = Date.now();
+        analyzeOnce();
+      }
       const key = step < 0 ? "full" : `tile${step}`;
       const st = (window.__detStats = window.__detStats || {});
       st[key] = st[key] || { ticks: 0, persons: 0, objs: 0, raw: 0, msSum: 0 };
@@ -985,14 +992,6 @@
       st[key].persons += boxes.length;
       st[key].objs += objs.length;
       window.__det = { mode: key, live: liveObjs.length };
-      // registro rolante de cadeiras/sofás (diagnóstico de limiar)
-      const log = (window.__chairLog = window.__chairLog || []);
-      for (const p of preds) {
-        if (p.class === "chair" || p.class === "couch") {
-          log.push({ c: p.class, s: +p.score.toFixed(2), b: p.bbox.map((n) => Math.round(n)), t: key });
-        }
-      }
-      if (log.length > 80) log.splice(0, log.length - 80);
       if (res.matched || res.added) {
         hasFirstBox = true;
         mergeDisplayPeople();

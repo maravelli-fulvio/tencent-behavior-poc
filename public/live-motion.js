@@ -104,6 +104,7 @@
   const LOCAL_MAX_AGE_MS = 3000;
   const SERVER_BOX_FRESH_MS = 1500;
   const LOCAL_DET_GRACE_MS = 1500;
+  const MAX_DRIFT_PCT = 5;
 
   function boxIoU(a, b) {
     const ix = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x));
@@ -197,6 +198,9 @@
           best.y = best.y * (1 - ALPHA) + b.y * ALPHA;
           best.w = best.w * (1 - ALPHA) + b.w * ALPHA;
           best.h = best.h * (1 - ALPHA) + b.h * ALPHA;
+          // âncora: o template só pode se afastar pouco desta posição até a próxima detecção
+          best.detX = best.x;
+          best.detY = best.y;
           best.live = true;
           best.misses = 0;
           best.updatedAt = now;
@@ -322,7 +326,10 @@
         const nx = (movedTo.x / sx);
         const ny = (movedTo.y / sy);
         const jump = Math.hypot(nx - t.x, ny - t.y);
-        if (jump > 18) {
+        // deriva limitada: passo pequeno por frame e distância total desde a última detecção
+        const driftFromDet =
+          t.detX !== undefined ? Math.hypot(nx - t.detX, ny - t.detY) : 0;
+        if (jump > 6 || driftFromDet > MAX_DRIFT_PCT) {
           if (isLocal) t.misses = (t.misses || 0) + 1;
           continue;
         }
