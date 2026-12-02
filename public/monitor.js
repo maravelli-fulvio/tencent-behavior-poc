@@ -40,6 +40,22 @@
     zona: "#e74c3c",
   };
 
+  // Cadeiras vazias do fundo/lado esquerdo (malha preta vista de cima): COCO e
+  // TokenHub não as enxergam (score < 0.1), mas a câmera é fixa e a cadeira é
+  // estática. Medidas sobre o frame real (% do vídeo). Só aparece se nenhuma
+  // cadeira detectada ao vivo já cobre o mesmo lugar.
+  const STATIC_CHAIRS = [
+    { x: 19.5, y: 28, w: 6.5, h: 9 },
+    { x: 25, y: 39.5, w: 8, h: 19 }, // cadeira do meio (lado esquerdo)
+    { x: 11.5, y: 62, w: 10.5, h: 13 },
+    { x: 30, y: 17, w: 6.5, h: 10 }, // cadeira com casaco
+    { x: 5.5, y: 30, w: 6.5, h: 7 },
+    { x: 7.5, y: 37, w: 6.5, h: 8 },
+    { x: 19.5, y: 13.5, w: 6, h: 7.5 },
+    { x: 23.8, y: 9.5, w: 4, h: 8 },
+    { x: 14.5, y: 11, w: 3.8, h: 7 },
+  ];
+
   function setPill(el, mode, text) {
     el.classList.remove("on", "warn", "off");
     if (mode) el.classList.add(mode);
@@ -350,6 +366,10 @@
     liveObjs.forEach((o) =>
       drawBox(octx, rect, o, COLORS.objetoClaro, o.label, { predicted: false, stale: false })
     );
+    STATIC_CHAIRS.forEach((c) => {
+      if (liveObjs.some((o) => o.label === "cadeira" && iouPct(o, c) >= 0.25)) return;
+      drawBox(octx, rect, c, COLORS.objetoClaro, "cadeira", { predicted: false, stale: false });
+    });
 
     // Pessoas: ordena (ao vivo primeiro, depois maior) e não desenha caixa
     // quase em cima de outra já desenhada (evita pilha de caixas).
