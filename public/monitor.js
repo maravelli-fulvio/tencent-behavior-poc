@@ -380,7 +380,15 @@
     );
     ordered.forEach((p) => {
       // só some caixa duplicada do mesmo corpo; pessoa perto/parcialmente atrás de outra continua com caixa
-      if (drawn.some((q) => iouPct(p, q) >= 0.5)) return;
+      // (IoU alto, ou uma caixa quase toda dentro da outra com centros quase iguais)
+      if (
+        drawn.some(
+          (q) =>
+            iouPct(p, q) >= 0.4 ||
+            (overlapMinPct(p, q) >= 0.85 && centerNearPct(p, q) <= 0.35)
+        )
+      )
+        return;
       drawn.push(p);
       const inDoor = doorTrack.get(p.trackId)?.inside;
       const lab = inDoor ? `${personLabel(p)} · PORTA` : personLabel(p);
