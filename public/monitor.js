@@ -360,7 +360,7 @@
         (b.live ? 1 : 0) - (a.live ? 1 : 0) || b.w * b.h - a.w * a.h
     );
     ordered.forEach((p) => {
-      if (drawn.some((q) => iouPct(p, q) >= 0.3 || centerNearPct(p, q) <= 0.35)) return;
+      if (drawn.some((q) => overlapMinPct(p, q) >= 0.4 || centerNearPct(p, q) <= 0.35)) return;
       drawn.push(p);
       const inDoor = doorTrack.get(p.trackId)?.inside;
       const lab = inDoor ? `${personLabel(p)} · PORTA` : personLabel(p);
@@ -828,6 +828,15 @@
   const TILE_SEQ = [-1, 0, -1, 1, -1, 2, -1, 3];
   let detMode = 0;
   let topCanvas = null;
+
+  // Interseção / área da menor caixa: pega caixa parcialmente engolida por outra.
+  function overlapMinPct(a, b) {
+    const ix = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x));
+    const iy = Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+    const inter = ix * iy;
+    const minArea = Math.max(1e-6, Math.min(a.w * a.h, b.w * b.h));
+    return inter / minArea;
+  }
 
   function centerNearPct(a, b) {
     const d = Math.hypot(
