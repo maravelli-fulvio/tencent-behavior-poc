@@ -251,7 +251,10 @@
     for (const p of motion.list()) {
       if (p.ageSec > 3) continue;
       seen.add(p.trackId);
-      const isIn = pointInPct(p.x + p.w / 2, p.y + p.h, zone);
+      // pé OU um pouco acima do pé: quem só atravessa a borda do contorno também conta
+      const cx = p.x + p.w / 2;
+      const isIn =
+        pointInPct(cx, p.y + p.h, zone) || pointInPct(cx, p.y + p.h * 0.8, zone);
       const st = doorTrack.get(p.trackId) || { inside: false, n: 0, lastAlert: 0 };
       if (isIn === st.inside) st.n = 0;
       else st.n += 1;
