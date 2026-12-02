@@ -390,6 +390,9 @@ async function callTokenHub(b64, zonePoly) {
         },
       ],
       temperature: 0.1,
+      // hy4-flash com raciocínio ligado gasta o orçamento pensando (~50 s); sem ele ~4 s
+      thinking: { type: "disabled" },
+      max_tokens: 1200,
     }),
   });
   const raw = await res.json().catch(() => ({}));
