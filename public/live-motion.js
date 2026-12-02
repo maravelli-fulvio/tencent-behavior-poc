@@ -430,7 +430,12 @@
             t.detAt &&
             nowMs - t.detAt <= SERVER_TRACK_HOLD_MS) ||
           // pessoa parada: posição estável em 3+ análises seguidas e servidor ainda a lista
-          ((t.stable || 0) >= 2 && t.serverAt && nowMs - t.serverAt <= 4500)
+          // (e só se o detector já a confirmou há pouco: sem isso é alucinação do TokenHub)
+          ((t.stable || 0) >= 2 &&
+            t.serverAt &&
+            nowMs - t.serverAt <= 4500 &&
+            t.detAt &&
+            nowMs - t.detAt <= 20000)
       );
       return shown.map((t) => ({
         trackId: t.trackId,
