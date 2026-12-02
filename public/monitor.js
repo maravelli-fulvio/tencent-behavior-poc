@@ -801,7 +801,16 @@
   };
   let localDetector = null;
   let localDetBusy = false;
-  let detMode = 0; // alterna: 0 = frame inteiro, 1 = topo (fundo da sala)
+  // -1 = frame inteiro; 0..3 = recortes 2×2 (fração x,y do canto superior esquerdo)
+  const TILE_SIZE = 0.55;
+  const TILES = [
+    [0, 0],
+    [0.45, 0],
+    [0, 0.45],
+    [0.45, 0.45],
+  ];
+  const TILE_SEQ = [-1, 0, -1, 1, -1, 2, -1, 3];
+  let detMode = 0;
   let topCanvas = null;
 
   function iouPct(a, b) {
@@ -887,16 +896,25 @@
     try {
       // Alterna frame inteiro e topo do frame (fundo da sala): o topo entra no
       // modelo com mais resolução, então pessoas e objetos lá no fundo aparecem.
-      const topMode = detMode === 1;
-      detMode = 1 - detMode;
+      // Sequência: frame inteiro (pessoas, 2 Hz) intercalado com 4 recortes
+      // sobrepostos 2×2 (cada um ~2× mais resolução, para objetos e pessoas de fundo).
+      const step = TILE_SEQ[detMode];
+      detMode = (detMode + 1) % TILE_SEQ.length;
       let source = video;
-      let cropH = vh;
-      if (topMode) {
-        cropH = Math.round(vh * 0.55);
+      let ox = 0;
+      let oy = 0;
+      let sw = vw;
+      let sh = vh;
+      if (step >= 0) {
+        const tile = TILES[step];
+        ox = Math.round(tile[0] * vw);
+        oy = Math.round(tile[1] * vh);
+        sw = Math.round(TILE_SIZE * vw);
+        sh = Math.round(TILE_SIZE * vh);
         if (!topCanvas) topCanvas = document.createElement("canvas");
-        topCanvas.width = vw;
-        topCanvas.height = cropH;
-        topCanvas.getContext("2d").drawImage(video, 0, 0, vw, cropH, 0, 0, vw, cropH);
+        topCanvas.width = sw;
+        topCanvas.height = sh;
+        topCanvas.getContext("2d").drawImage(video, ox, oy, sw, sh, 0, 0, sw, sh);
         source = topCanvas;
       }
       const preds = await localDetector.detect(source, 20, LOCAL_OBJ_MIN_SCORE);
@@ -905,8 +923,8 @@
       for (const p of preds) {
         const [bx, by, bw, bh] = p.bbox;
         const box = {
-          x: (bx / vw) * 100,
-          y: (by / vh) * 100,
+          x: ((ox + bx) / vw) * 100,
+          y: ((oy + by) / vh) * 100,
           w: (bw / vw) * 100,
           h: (bh / vh) * 100,
         };
@@ -922,7 +940,7 @@
       const res = motion.applyDetections(boxes, Date.now());
       mergeLiveObjs(objs, Date.now());
       window.__det = {
-        mode: topMode ? "top" : "full",
+        mode: step < 0 ? "full" : `tile${step}`,
         raw: preds.length,
         rawClasses: [...new Set(preds.map((p) => p.class))].slice(0, 12),
         persons: boxes.length,
