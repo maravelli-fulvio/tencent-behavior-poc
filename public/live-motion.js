@@ -102,6 +102,7 @@
   const LOCAL_ID_BASE = 90000;
   const LOCAL_MAX_MISSES = 8;
   const LOCAL_MAX_AGE_MS = 3000;
+  const SERVER_BOX_FRESH_MS = 1500;
 
   function boxIoU(a, b) {
     const ix = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x));
@@ -197,6 +198,7 @@
           best.live = true;
           best.misses = 0;
           best.updatedAt = now;
+          best.detAt = now;
         } else {
           pending.push(b);
         }
@@ -353,7 +355,15 @@
     }
 
     list() {
-      return [...this.local.values()].map((t) => ({
+      // Caixa do servidor (TokenHub) só aparece se uma detecção ao vivo a
+      // confirmou recentemente; senão ela está no frame antigo e fica "estática".
+      const nowMs = Date.now();
+      const shown = [...this.local.values()].filter(
+        (t) =>
+          t.origin === "local" ||
+          (t.detAt && nowMs - t.detAt <= SERVER_BOX_FRESH_MS)
+      );
+      return shown.map((t) => ({
         trackId: t.trackId,
         local: t.origin === "local",
         kind: "person",
