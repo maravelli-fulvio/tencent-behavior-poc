@@ -832,9 +832,11 @@
     [0.0, 0.45, 0.4, 0.55],
     // topo direita: entrada/fundo, onde pessoa em pé some no frame inteiro
     [0.6, 0.0, 0.4, 0.6],
+    // centro da sala: cadeira do meio (entre as mesas)
+    [0.25, 0.25, 0.5, 0.5],
   ];
   const CROP_SCALE = 1.5;
-  const TILE_SEQ = [-1, 0, -2, 1, -1, 2, -3, 3, -1, 0, -4, 1, -5, 2];
+  const TILE_SEQ = [-1, 0, -2, 1, -1, 2, -3, 3, -1, 0, -4, 1, -5, 2, -6, 3];
   let detMode = 0;
   let topCanvas = null;
 

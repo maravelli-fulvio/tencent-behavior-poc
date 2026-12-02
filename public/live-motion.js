@@ -187,7 +187,8 @@
     applyDetections(boxes, now) {
       const claimed = new Set();
       const pending = [];
-      const ALPHA = 0.55;
+      // suavização menor = caixa menos "trêmula" entre detecções
+      const ALPHA = 0.35;
       for (const b of boxes) {
         let best = null;
         let bestScore = -1;
@@ -344,8 +345,12 @@
           if (isLocal) t.misses = (t.misses || 0) + 1;
           continue;
         }
-        t.x = clamp(nx, 0, 100 - t.w);
-        t.y = clamp(ny, 0, 100 - t.h);
+        // suaviza o template e ignora tremor de subpixel (caixa não "treme" parada)
+        const DEAD = 0.12;
+        const tx = clamp(nx, 0, 100 - t.w);
+        const ty = clamp(ny, 0, 100 - t.h);
+        if (Math.abs(tx - t.x) > DEAD) t.x = t.x * 0.6 + tx * 0.4;
+        if (Math.abs(ty - t.y) > DEAD) t.y = t.y * 0.6 + ty * 0.4;
         t.live = true;
         t.misses = 0;
         t.trackedAt = now;
