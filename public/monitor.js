@@ -36,6 +36,7 @@
   const COLORS = {
     pessoa: "#3b82f6",
     objeto: "#e67e22",
+    objetoClaro: "#f7b26b",
     zona: "#e74c3c",
   };
 
@@ -92,18 +93,22 @@
     if (p.w < 2 || p.h < 2) return;
     const predicted = !!(style && style.predicted);
     const stale = !!(style && style.stale);
-    const labelH = 16;
+    const person = !!(style && style.emphasis === "person");
+    const labelH = person ? 18 : 15;
     ctx.save();
-    ctx.globalAlpha = stale ? 0.4 : 1;
+    // pessoas: destaque forte; objetos: traço fino e translúcido
+    ctx.globalAlpha = stale ? 0.4 : person ? 1 : 0.5;
     ctx.strokeStyle = color;
-    ctx.lineWidth = 1;
+    ctx.lineWidth = person ? 2.5 : 1;
     if (predicted || stale) ctx.setLineDash([3, 2]);
     else ctx.setLineDash([]);
     ctx.strokeRect(p.x + 0.5, p.y + 0.5, p.w, p.h);
     ctx.setLineDash([]);
     const tag = label || box.label || "";
     if (tag) {
-      ctx.font = "11px IBM Plex Sans, sans-serif";
+      ctx.font = person
+        ? "bold 12px IBM Plex Sans, sans-serif"
+        : "11px IBM Plex Sans, sans-serif";
       const tw = Math.min(ctx.measureText(tag).width + 8, rect.w - 4);
       let ty = p.y - labelH;
       if (ty < rect.top) ty = Math.min(rect.top + rect.h - labelH, p.y + 2);
@@ -335,24 +340,34 @@
 
     // objetos ao vivo (detector local); TokenHub só preenche o que o local não viu
     liveObjs.forEach((o) =>
-      drawBox(octx, rect, o, COLORS.objeto, o.label, { predicted: false, stale: false })
+      drawBox(octx, rect, o, COLORS.objetoClaro, o.label, { predicted: false, stale: false })
     );
     (serverTracks.objects || [])
       .filter((o) => (o.ageSec == null || o.ageSec < 45) && o.w >= 2 && o.h >= 2)
       .filter((o) => !liveObjs.some((l) => l.label === o.label && iouPct(l, o) >= 0.2))
       .forEach((o) =>
-        drawBox(octx, rect, o, COLORS.objeto, o.label || "objeto", {
+        drawBox(octx, rect, o, COLORS.objetoClaro, o.label || "objeto", {
           predicted: false,
           stale: !!o.stale,
         })
       );
 
-    displayPeople.forEach((p) => {
+    // Pessoas: ordena (ao vivo primeiro, depois maior) e não desenha caixa
+    // quase em cima de outra já desenhada (evita pilha de caixas).
+    const drawn = [];
+    const ordered = [...displayPeople].sort(
+      (a, b) =>
+        (b.live ? 1 : 0) - (a.live ? 1 : 0) || b.w * b.h - a.w * a.h
+    );
+    ordered.forEach((p) => {
+      if (drawn.some((q) => iouPct(p, q) >= 0.3 || centerNearPct(p, q) <= 0.35)) return;
+      drawn.push(p);
       const inDoor = doorTrack.get(p.trackId)?.inside;
       const lab = inDoor ? `${personLabel(p)} · PORTA` : personLabel(p);
       drawBox(octx, rect, p, inDoor ? COLORS.zona : COLORS.pessoa, lab, {
         predicted: !!p.predicted && !p.live,
         stale: !!p.stale,
+        emphasis: "person",
       });
     });
 
@@ -790,8 +805,9 @@
   // análises). Não substitui o TokenHub: só preenche lacunas do rastreador.
   const LOCAL_DET_MS = 250;
   const LOCAL_DET_MIN_SCORE = 0.45;
-  const LOCAL_OBJ_MIN_SCORE = 0.3;
-  const OBJ_TTL_MS = 1500;
+  const LOCAL_OBJ_MIN_SCORE = 0.22;
+  // cada recorte roda a cada ~2 s; a caixa de objeto precisa sobreviver a esse ciclo
+  const OBJ_TTL_MS = 3500;
   const OBJ_PT = {
     chair: "cadeira", tv: "monitor", laptop: "notebook", keyboard: "teclado",
     mouse: "mouse", "cell phone": "celular", couch: "sofá", "potted plant": "planta",
@@ -812,6 +828,14 @@
   const TILE_SEQ = [-1, 0, -1, 1, -1, 2, -1, 3];
   let detMode = 0;
   let topCanvas = null;
+
+  function centerNearPct(a, b) {
+    const d = Math.hypot(
+      a.x + a.w / 2 - (b.x + b.w / 2),
+      a.y + a.h / 2 - (b.y + b.h / 2)
+    );
+    return d / Math.max(a.w, a.h, b.w, b.h, 1);
+  }
 
   function iouPct(a, b) {
     const ix = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x));
@@ -939,14 +963,14 @@
       }
       const res = motion.applyDetections(boxes, Date.now());
       mergeLiveObjs(objs, Date.now());
-      window.__det = {
-        mode: step < 0 ? "full" : `tile${step}`,
-        raw: preds.length,
-        rawClasses: [...new Set(preds.map((p) => p.class))].slice(0, 12),
-        persons: boxes.length,
-        objs: objs.length,
-        live: liveObjs.length,
-      };
+      const key = step < 0 ? "full" : `tile${step}`;
+      const st = (window.__detStats = window.__detStats || {});
+      st[key] = st[key] || { ticks: 0, persons: 0, objs: 0, raw: 0 };
+      st[key].ticks += 1;
+      st[key].raw += preds.length;
+      st[key].persons += boxes.length;
+      st[key].objs += objs.length;
+      window.__det = { mode: key, live: liveObjs.length };
       if (res.matched || res.added) {
         hasFirstBox = true;
         mergeDisplayPeople();
