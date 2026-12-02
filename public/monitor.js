@@ -808,7 +808,7 @@
           "https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"
         );
       }
-      localDetector = await window.cocoSsd.load({ base: "lite_mobilenet_v2" });
+      localDetector = await window.cocoSsd.load({ base: "mobilenet_v2" });
     } catch (err) {
       console.warn("detector local:", err && err.message ? err.message : err);
     }
