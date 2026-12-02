@@ -879,8 +879,13 @@
     -1, -2, -1, -3, -1, -4, -1, -5,
     -1, -6, -1, -7, -1, -8, -1, -9,
   ];
+  // Com YOLO cuidando das pessoas, o COCO-SSD só faz objetos (cadeira/monitor/notebook).
+  const TILE_SEQ_OBJ = [
+    0, -2, 1, -3, 2, -4, 3, -5, -1, -6, -7, -8, -9,
+  ];
   let detMode = 0;
   let topCanvas = null;
+  let yoloReady = false;
 
   // Interseção / área da menor caixa: pega caixa parcialmente engolida por outra.
   function overlapMinPct(a, b) {
@@ -988,8 +993,9 @@
       // modelo com mais resolução, então pessoas e objetos lá no fundo aparecem.
       // Sequência: frame inteiro (pessoas, 2 Hz) intercalado com 4 recortes
       // sobrepostos 2×2 (cada um ~2× mais resolução, para objetos e pessoas de fundo).
-      const step = TILE_SEQ[detMode];
-      detMode = (detMode + 1) % TILE_SEQ.length;
+      const seq = yoloReady ? TILE_SEQ_OBJ : TILE_SEQ;
+      const step = seq[detMode % seq.length];
+      detMode = (detMode + 1) % (seq.length * 4);
       let source = video;
       let ox = 0;
       let oy = 0;
@@ -1032,6 +1038,8 @@
           h: (rh / sc / vh) * 100,
         };
         if (p.class === "person") {
+          // com YOLO ativo, pessoa vem só dele (mais preciso e mais rápido)
+          if (yoloReady) continue;
           if (p.score < LOCAL_DET_MIN_SCORE) continue;
           // encosto de cadeira vazia com score baixo vira "pessoa" falsa
           if (p.score < 0.6 && STATIC_CHAIRS.some((c) => iouPct(box, c) >= 0.35)) continue;
@@ -1100,7 +1108,156 @@
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // Pessoas: YOLOv8n (ONNX) no navegador via WebGPU. Bem mais preciso que o COCO-SSD,
+  // pega pessoa entrando/pequena/sentada e separa quem está abraçado.
+  // ---------------------------------------------------------------------------
+  const YOLO_URL = "/models/yolov8n.onnx";
+  const YOLO_SIZE = 640;
+  const YOLO_MIN_SCORE = 0.38;
+  const YOLO_NMS_IOU = 0.6;
+  // regiões (fração x,y,w,h do vídeo): frame inteiro intercalado com recortes
+  const YOLO_REGIONS = [
+    null, [0, 0, 0.55, 0.55],
+    null, [0.45, 0, 0.55, 0.55],
+    null, [0, 0.45, 0.55, 0.55],
+    null, [0.45, 0.45, 0.55, 0.55],
+    null, [0, 0, 0.35, 0.5],
+    null, [0.2, 0, 0.3, 0.45],
+    null, [0.4, 0, 0.3, 0.45],
+    null, [0.6, 0, 0.4, 0.6],
+  ];
+  let yoloSession = null;
+  let yoloIdx = 0;
+  let yoloCanvas = null;
+  let yoloCtx = null;
+  let yoloBuf = null;
+  const yoloStats = (window.__yoloStats = { ticks: 0, ms: 0, persons: 0, backend: "" });
+
+  async function loadYolo() {
+    try {
+      await loadScript("https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.webgpu.min.js");
+      window.ort.env.wasm.wasmPaths = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/";
+      if (!navigator.gpu) throw new Error("WebGPU indisponível");
+      yoloSession = await window.ort.InferenceSession.create(YOLO_URL, {
+        executionProviders: ["webgpu"],
+        graphOptimizationLevel: "all",
+      });
+      yoloCanvas = document.createElement("canvas");
+      yoloCanvas.width = YOLO_SIZE;
+      yoloCanvas.height = YOLO_SIZE;
+      yoloCtx = yoloCanvas.getContext("2d", { willReadFrequently: true });
+      yoloBuf = new Float32Array(3 * YOLO_SIZE * YOLO_SIZE);
+      // aquecimento (compila shaders) antes de assumir as pessoas
+      await yoloSession.run({
+        images: new window.ort.Tensor("float32", yoloBuf, [1, 3, YOLO_SIZE, YOLO_SIZE]),
+      });
+      yoloStats.backend = "webgpu";
+      yoloReady = true;
+      motion.detectorReady = true;
+    } catch (err) {
+      console.warn("YOLO indisponível, mantendo COCO-SSD:", err && err.message ? err.message : err);
+    }
+  }
+
+  async function yoloTick() {
+    if (!yoloReady || !videoAvailable || video.readyState < 2) return;
+    const vw = video.videoWidth;
+    const vh = video.videoHeight;
+    if (!vw || !vh) return;
+    const reg = YOLO_REGIONS[yoloIdx];
+    yoloIdx = (yoloIdx + 1) % YOLO_REGIONS.length;
+    const sx = reg ? Math.round(reg[0] * vw) : 0;
+    const sy = reg ? Math.round(reg[1] * vh) : 0;
+    const sw = reg ? Math.round(reg[2] * vw) : vw;
+    const sh = reg ? Math.round(reg[3] * vh) : vh;
+    const sc = Math.min(YOLO_SIZE / sw, YOLO_SIZE / sh);
+    const dw = Math.round(sw * sc);
+    const dh = Math.round(sh * sc);
+    const padX = Math.floor((YOLO_SIZE - dw) / 2);
+    const padY = Math.floor((YOLO_SIZE - dh) / 2);
+    const t0 = performance.now();
+    yoloCtx.fillStyle = "#727272";
+    yoloCtx.fillRect(0, 0, YOLO_SIZE, YOLO_SIZE);
+    yoloCtx.drawImage(video, sx, sy, sw, sh, padX, padY, dw, dh);
+    const d = yoloCtx.getImageData(0, 0, YOLO_SIZE, YOLO_SIZE).data;
+    const n = YOLO_SIZE * YOLO_SIZE;
+    const f = yoloBuf;
+    for (let p = 0, q = 0; p < n; p++, q += 4) {
+      f[p] = d[q] / 255;
+      f[n + p] = d[q + 1] / 255;
+      f[2 * n + p] = d[q + 2] / 255;
+    }
+    const out = await yoloSession.run({
+      images: new window.ort.Tensor("float32", f, [1, 3, YOLO_SIZE, YOLO_SIZE]),
+    });
+    const o = out.output0;
+    const data = o.data;
+    const N = o.dims[2];
+    const cands = [];
+    for (let j = 0; j < N; j++) {
+      const score = data[4 * N + j];
+      if (score < YOLO_MIN_SCORE) continue;
+      const cx = data[j];
+      const cy = data[N + j];
+      const w = data[2 * N + j];
+      const h = data[3 * N + j];
+      cands.push({
+        score,
+        x: ((sx + (cx - w / 2 - padX) / sc) / vw) * 100,
+        y: ((sy + (cy - h / 2 - padY) / sc) / vh) * 100,
+        w: (w / sc / vw) * 100,
+        h: (h / sc / vh) * 100,
+      });
+    }
+    cands.sort((a, b) => b.score - a.score);
+    const boxes = [];
+    for (const c of cands) {
+      if (c.w < 0.8 || c.h < 2) continue;
+      if (c.score < 0.55 && STATIC_CHAIRS.some((s) => iouPct(c, s) >= 0.35)) continue;
+      if (reg) {
+        // pessoa cortada pela borda do recorte não é confiável
+        const m = 0.4;
+        const x0 = reg[0] * 100, y0 = reg[1] * 100;
+        const x1 = x0 + reg[2] * 100, y1 = y0 + reg[3] * 100;
+        const cutL = c.x <= x0 + m && x0 > 0;
+        const cutT = c.y <= y0 + m && y0 > 0;
+        const cutR = c.x + c.w >= x1 - m && x1 < 100;
+        const cutB = c.y + c.h >= y1 - m && y1 < 100;
+        if (cutL || cutT || cutR || cutB) continue;
+      }
+      if (boxes.some((b) => iouPct(b, c) > YOLO_NMS_IOU)) continue;
+      boxes.push({ x: c.x, y: c.y, w: c.w, h: c.h, score: c.score });
+    }
+    const res = motion.applyDetections(boxes, Date.now());
+    if (res.added > 0 && !busy && Date.now() - lastNewPersonAnalyze > NEW_PERSON_ANALYZE_MS) {
+      lastNewPersonAnalyze = Date.now();
+      analyzeOnce();
+    }
+    if (res.matched || res.added) {
+      hasFirstBox = true;
+      mergeDisplayPeople();
+      updateCountChip();
+    }
+    yoloStats.ticks += 1;
+    yoloStats.ms += performance.now() - t0;
+    yoloStats.persons += boxes.length;
+    yoloStats.avgMs = Math.round(yoloStats.ms / yoloStats.ticks);
+  }
+
+  async function yoloLoop() {
+    try {
+      await yoloTick();
+    } catch (e) {
+      yoloStats.err = String(e && e.message ? e.message : e);
+    } finally {
+      setTimeout(yoloLoop, yoloReady ? 0 : 400);
+    }
+  }
+
   loadLocalDetector();
+  loadYolo();
+  yoloLoop();
   // Loop encadeado: a próxima detecção começa logo que a atual termina
   // (inferência ~70–110 ms), em vez de esperar um intervalo fixo. Caixa mais velha.
   async function detLoop() {
