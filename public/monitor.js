@@ -1127,6 +1127,8 @@
     null, [0.4, 0, 0.3, 0.45],
     null, [0.6, 0, 0.4, 0.6],
   ];
+  const YOLO_STRONG_SCORE = 0.62;
+  let yoloPending = [];
   let yoloSession = null;
   let yoloIdx = 0;
   let yoloCanvas = null;
@@ -1229,7 +1231,24 @@
       if (boxes.some((b) => iouPct(b, c) > YOLO_NMS_IOU)) continue;
       boxes.push({ x: c.x, y: c.y, w: c.w, h: c.h, score: c.score });
     }
-    const res = motion.applyDetections(boxes, Date.now());
+    // Pessoa nova com score médio só vira caixa se aparecer em 2 detecções seguidas
+    // (evita encosto de cadeira/reflexo no vidro piscando como "pessoa").
+    const nowMs = Date.now();
+    const known = [...motion.local.values()];
+    const nextPending = [];
+    const passed = [];
+    for (const b of boxes) {
+      const isKnown = known.some((t) => iouPct(t, b) >= 0.25 || centerNearPct(t, b) <= 0.3);
+      if (isKnown || b.score >= YOLO_STRONG_SCORE) {
+        passed.push(b);
+        continue;
+      }
+      const prev = yoloPending.find((p) => nowMs - p.at <= 1500 && (iouPct(p, b) >= 0.3 || centerNearPct(p, b) <= 0.3));
+      if (prev) passed.push(b);
+      else nextPending.push({ x: b.x, y: b.y, w: b.w, h: b.h, at: nowMs });
+    }
+    yoloPending = nextPending.concat(yoloPending.filter((p) => nowMs - p.at <= 1500)).slice(0, 30);
+    const res = motion.applyDetections(passed, nowMs);
     if (res.added > 0 && !busy && Date.now() - lastNewPersonAnalyze > NEW_PERSON_ANALYZE_MS) {
       lastNewPersonAnalyze = Date.now();
       analyzeOnce();
