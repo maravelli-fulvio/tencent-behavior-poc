@@ -864,11 +864,13 @@
     [0.25, 0.25, 0.5, 0.5],
     // entrada do Office (canto superior esquerdo): pessoas pequenas e distantes, zoom 2×
     [0.0, 0.0, 0.35, 0.5, 2],
+    // fundo central (corredor/entrada pelo meio): pessoa em pé pequena
+    [0.2, 0.0, 0.3, 0.45, 2],
   ];
   // recortes que também detectam pessoa → score mínimo
-  const CROP_PERSON_MIN = { 3: 0.45, 5: 0.28 };
+  const CROP_PERSON_MIN = { 3: 0.45, 5: 0.28, 6: 0.3 };
   const CROP_SCALE = 1.5;
-  const TILE_SEQ = [-1, 0, -2, 1, -1, 2, -3, 3, -1, 0, -4, 1, -5, 2, -6, 3, -7, 0];
+  const TILE_SEQ = [-1, 0, -2, 1, -1, 2, -3, 3, -1, 0, -4, 1, -5, 2, -6, 3, -7, 0, -8, 1];
   let detMode = 0;
   let topCanvas = null;
 

@@ -259,11 +259,23 @@
             anchorMs,
             updatedAt: Date.now(),
             live: false,
+            srvX: p.x + p.w / 2,
+            srvY: p.y + p.h / 2,
+            stable: 0,
+            serverAt: Date.now(),
           });
           continue;
         }
         // âncora nova e mais recente: corrige tamanho/ação; posição só se motion frouxo
         if (anchorMs > (cur.anchorMs || 0)) {
+          // pessoa parada: o servidor repete a mesma posição → caixa confiável mesmo sem o detector
+          const sx = p.x + p.w / 2;
+          const sy = p.y + p.h / 2;
+          const sd = Math.hypot(sx - (cur.srvX ?? sx), sy - (cur.srvY ?? sy));
+          cur.stable = sd <= 2.5 ? (cur.stable || 0) + 1 : 0;
+          cur.srvX = sx;
+          cur.srvY = sy;
+          cur.serverAt = Date.now();
           // postura só se o servidor marcar como fresca
           if (p.actionFresh !== false && p.action) cur.action = p.action;
           else if (p.actionFresh === false) cur.action = "";
@@ -416,7 +428,9 @@
           (t.trackedAt &&
             nowMs - t.trackedAt <= 1000 &&
             t.detAt &&
-            nowMs - t.detAt <= SERVER_TRACK_HOLD_MS)
+            nowMs - t.detAt <= SERVER_TRACK_HOLD_MS) ||
+          // pessoa parada: posição estável em 3+ análises seguidas e servidor ainda a lista
+          ((t.stable || 0) >= 2 && t.serverAt && nowMs - t.serverAt <= 4500)
       );
       return shown.map((t) => ({
         trackId: t.trackId,
