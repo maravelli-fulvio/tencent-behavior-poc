@@ -823,7 +823,16 @@
     [0, 0.45],
     [0.45, 0.45],
   ];
-  const TILE_SEQ = [-1, 0, -1, 1, -1, 2, -1, 3];
+  // Recortes ampliados (1.5×) onde as pessoas sentam: cadeira atrás/embaixo de quem
+  // está sentado aparece em score alto aqui (0.9+), e fica ~0.15 no frame inteiro.
+  // Códigos: -1 = frame inteiro; 0..3 = tiles; -2..-4 = CROPS[0..2] (só cadeira).
+  const CROPS = [
+    [0.3, 0.45, 0.45, 0.55],
+    [0.55, 0.4, 0.35, 0.6],
+    [0.0, 0.45, 0.4, 0.55],
+  ];
+  const CROP_SCALE = 1.5;
+  const TILE_SEQ = [-1, 0, -2, 1, -1, 2, -3, 3, -1, 0, -4, 1];
   let detMode = 0;
   let topCanvas = null;
 
@@ -936,16 +945,25 @@
       let oy = 0;
       let sw = vw;
       let sh = vh;
-      if (step >= 0) {
-        const tile = TILES[step];
-        ox = Math.round(tile[0] * vw);
-        oy = Math.round(tile[1] * vh);
-        sw = Math.round(TILE_SIZE * vw);
-        sh = Math.round(TILE_SIZE * vh);
+      let sc = 1;
+      const isCrop = step <= -2;
+      if (step >= 0 || isCrop) {
+        let rect;
+        if (isCrop) {
+          const c = CROPS[-step - 2];
+          rect = [c[0], c[1], c[2], c[3]];
+          sc = CROP_SCALE;
+        } else {
+          rect = [TILES[step][0], TILES[step][1], TILE_SIZE, TILE_SIZE];
+        }
+        ox = Math.round(rect[0] * vw);
+        oy = Math.round(rect[1] * vh);
+        sw = Math.round(rect[2] * vw);
+        sh = Math.round(rect[3] * vh);
         if (!topCanvas) topCanvas = document.createElement("canvas");
-        topCanvas.width = sw;
-        topCanvas.height = sh;
-        topCanvas.getContext("2d").drawImage(video, ox, oy, sw, sh, 0, 0, sw, sh);
+        topCanvas.width = Math.round(sw * sc);
+        topCanvas.height = Math.round(sh * sc);
+        topCanvas.getContext("2d").drawImage(video, ox, oy, sw, sh, 0, 0, topCanvas.width, topCanvas.height);
         source = topCanvas;
       }
       const tDet = performance.now();
@@ -954,14 +972,15 @@
       const boxes = [];
       const objs = [];
       for (const p of preds) {
-        const [bx, by, bw, bh] = p.bbox;
+        const [rx, ry, rw, rh] = p.bbox;
         const box = {
-          x: ((ox + bx) / vw) * 100,
-          y: ((oy + by) / vh) * 100,
-          w: (bw / vw) * 100,
-          h: (bh / vh) * 100,
+          x: ((ox + rx / sc) / vw) * 100,
+          y: ((oy + ry / sc) / vh) * 100,
+          w: (rw / sc / vw) * 100,
+          h: (rh / sc / vh) * 100,
         };
         if (p.class === "person") {
+          if (isCrop) continue; // recorte só para cadeira
           if (p.score < LOCAL_DET_MIN_SCORE) continue;
           if (box.w < 0.8 || box.h < 2) continue;
           boxes.push(box);
@@ -988,7 +1007,7 @@
         lastNewPersonAnalyze = Date.now();
         analyzeOnce();
       }
-      const key = step < 0 ? "full" : `tile${step}`;
+      const key = step === -1 ? "full" : step >= 0 ? `tile${step}` : `crop${-step - 2}`;
       const st = (window.__detStats = window.__detStats || {});
       st[key] = st[key] || { ticks: 0, persons: 0, objs: 0, raw: 0, msSum: 0 };
       st[key].ticks += 1;
