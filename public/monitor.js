@@ -1216,6 +1216,10 @@
     const boxes = [];
     for (const c of cands) {
       if (c.w < 0.8 || c.h < 2) continue;
+      // fantasmas típicos: faixa alta e fina (parede/árvore/escuro) e caixinha minúscula
+      const pxAspect = (c.h * vh) / Math.max(1e-6, c.w * vw);
+      if (pxAspect > 3.1 && c.score < 0.72) continue;
+      if (c.w * c.h < 16 && c.score < 0.6) continue;
       if (c.score < 0.55 && STATIC_CHAIRS.some((s) => iouPct(c, s) >= 0.35)) continue;
       if (reg) {
         // pessoa cortada pela borda do recorte não é confiável
