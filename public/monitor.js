@@ -94,12 +94,12 @@
     const predicted = !!(style && style.predicted);
     const stale = !!(style && style.stale);
     const person = !!(style && style.emphasis === "person");
-    const labelH = person ? 18 : 15;
+    const labelH = person ? 13 : 11;
     ctx.save();
-    // pessoas: destaque forte; objetos: traço fino e translúcido
-    ctx.globalAlpha = stale ? 0.4 : person ? 1 : 0.5;
+    // pessoas: traço fino e nítido; objetos: traço fino e translúcido
+    ctx.globalAlpha = stale ? 0.4 : person ? 1 : 0.55;
     ctx.strokeStyle = color;
-    ctx.lineWidth = person ? 2.5 : 1;
+    ctx.lineWidth = person ? 1.5 : 1;
     if (predicted || stale) ctx.setLineDash([3, 2]);
     else ctx.setLineDash([]);
     ctx.strokeRect(p.x + 0.5, p.y + 0.5, p.w, p.h);
@@ -107,16 +107,23 @@
     const tag = label || box.label || "";
     if (tag) {
       ctx.font = person
-        ? "bold 12px IBM Plex Sans, sans-serif"
-        : "11px IBM Plex Sans, sans-serif";
-      const tw = Math.min(ctx.measureText(tag).width + 8, rect.w - 4);
+        ? "bold 9px IBM Plex Sans, sans-serif"
+        : "8px IBM Plex Sans, sans-serif";
+      const tw = Math.min(ctx.measureText(tag).width + 6, rect.w - 4);
       let ty = p.y - labelH;
       if (ty < rect.top) ty = Math.min(rect.top + rect.h - labelH, p.y + 2);
       const tx = Math.max(rect.left, Math.min(p.x, rect.left + rect.w - tw));
-      ctx.fillStyle = color;
-      ctx.fillRect(tx, ty, tw, labelH);
-      ctx.fillStyle = "#fff";
-      ctx.fillText(tag, tx + 4, ty + 12);
+      if (person) {
+        ctx.fillStyle = color;
+        ctx.fillRect(tx, ty, tw, labelH);
+        ctx.fillStyle = "#fff";
+      } else {
+        // objeto: só o texto colorido, sem bloco cheio (menos poluição)
+        ctx.fillStyle = "rgba(8,14,22,0.55)";
+        ctx.fillRect(tx, ty, tw, labelH);
+        ctx.fillStyle = color;
+      }
+      ctx.fillText(tag, tx + 3, ty + labelH - 3);
     }
     ctx.restore();
   }
@@ -271,15 +278,12 @@
     doorHot = anyInside;
   }
 
+  // Rótulo curto: "#id" (rastreado pelo servidor) ou "P" (detectado só no navegador).
+  // Postura fica na lista de eventos, não na caixa.
   function personLabel(p) {
-    if (p.local) return "Pessoa";
+    if (p.local) return "P";
     const tid = Number(p.trackId);
-    const id = Number.isFinite(tid) ? `#${tid}` : "";
-    // postura só se fresca (servidor já zera action vencida)
-    if (p.actionFresh === false || !p.action) {
-      return id ? `Pessoa ${id}` : "Pessoa";
-    }
-    return id ? `${id} · ${p.action}` : `pessoa · ${p.action}`;
+    return Number.isFinite(tid) ? `#${tid}` : "";
   }
 
   function mergeDisplayPeople() {
@@ -339,18 +343,10 @@
     }
 
     // objetos ao vivo (detector local); TokenHub só preenche o que o local não viu
+    // Objetos só do detector ao vivo: caixas do TokenHub chegam ~5 s atrasadas.
     liveObjs.forEach((o) =>
       drawBox(octx, rect, o, COLORS.objetoClaro, o.label, { predicted: false, stale: false })
     );
-    (serverTracks.objects || [])
-      .filter((o) => (o.ageSec == null || o.ageSec < 45) && o.w >= 2 && o.h >= 2)
-      .filter((o) => !liveObjs.some((l) => l.label === o.label && iouPct(l, o) >= 0.2))
-      .forEach((o) =>
-        drawBox(octx, rect, o, COLORS.objetoClaro, o.label || "objeto", {
-          predicted: false,
-          stale: !!o.stale,
-        })
-      );
 
     // Pessoas: ordena (ao vivo primeiro, depois maior) e não desenha caixa
     // quase em cima de outra já desenhada (evita pilha de caixas).
@@ -950,7 +946,9 @@
         topCanvas.getContext("2d").drawImage(video, ox, oy, sw, sh, 0, 0, sw, sh);
         source = topCanvas;
       }
+      const tDet = performance.now();
       const preds = await localDetector.detect(source, 20, LOCAL_OBJ_MIN_SCORE);
+      const detMs = performance.now() - tDet;
       const boxes = [];
       const objs = [];
       for (const p of preds) {
@@ -974,8 +972,10 @@
       mergeLiveObjs(objs, Date.now());
       const key = step < 0 ? "full" : `tile${step}`;
       const st = (window.__detStats = window.__detStats || {});
-      st[key] = st[key] || { ticks: 0, persons: 0, objs: 0, raw: 0 };
+      st[key] = st[key] || { ticks: 0, persons: 0, objs: 0, raw: 0, msSum: 0 };
       st[key].ticks += 1;
+      st[key].msSum += detMs;
+      st[key].msAvg = Math.round(st[key].msSum / st[key].ticks);
       st[key].raw += preds.length;
       st[key].persons += boxes.length;
       st[key].objs += objs.length;
