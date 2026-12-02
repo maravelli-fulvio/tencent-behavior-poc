@@ -189,8 +189,29 @@
     applyDetections(boxes, now) {
       const claimed = new Set();
       const pending = [];
-      // suavização menor = caixa menos "trêmula" entre detecções
-      const ALPHA = 0.35;
+
+      // Abraço/encosto: uma detecção larga que engole o centro de 2+ caixas já
+      // rastreadas é "duas pessoas grudadas". Não deixa virar uma caixa só: as
+      // caixas ficam separadas, seguidas pelo template, e a detecção é descartada.
+      const known = [...this.local.values()].filter(
+        (t) => t.detAt && now - t.detAt <= 4000
+      );
+      boxes = boxes.filter((b) => {
+        const inside = known.filter((t) => {
+          const cx = t.x + t.w / 2;
+          const cy = t.y + t.h / 2;
+          return cx >= b.x && cx <= b.x + b.w && cy >= b.y && cy <= b.y + b.h;
+        });
+        if (inside.length < 2) return true;
+        const maxW = Math.max(...inside.map((t) => t.w));
+        if (b.w <= maxW * 1.25) return true;
+        for (const t of inside) {
+          t.detAt = now;
+          t.updatedAt = now;
+        }
+        return false;
+      });
+
       for (const b of boxes) {
         let best = null;
         let bestScore = -1;
@@ -206,6 +227,12 @@
         }
         if (best) {
           claimed.add(best.trackId);
+          // suavização adaptativa: parado = suave (sem tremor); andando = acompanha rápido
+          const move = Math.hypot(
+            b.x + b.w / 2 - (best.x + best.w / 2),
+            b.y + b.h / 2 - (best.y + best.h / 2)
+          );
+          const ALPHA = Math.max(0.35, Math.min(0.85, 0.35 + move * 0.12));
           best.x = best.x * (1 - ALPHA) + b.x * ALPHA;
           best.y = best.y * (1 - ALPHA) + b.y * ALPHA;
           best.w = best.w * (1 - ALPHA) + b.w * ALPHA;

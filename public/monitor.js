@@ -872,7 +872,13 @@
   // recortes que também detectam pessoa → score mínimo
   const CROP_PERSON_MIN = { 3: 0.45, 5: 0.28, 6: 0.3, 7: 0.32 };
   const CROP_SCALE = 1.5;
-  const TILE_SEQ = [-1, 0, -2, 1, -1, 2, -3, 3, -1, 0, -4, 1, -5, 2, -6, 3, -7, 0, -8, 1, -9, 2];
+  // Pessoas primeiro: frame inteiro a cada 2 passos (~12 Hz de atualização). Recortes
+  // (cadeira/monitor fixos e entradas) entram intercalados, cada um ~1×/s.
+  const TILE_SEQ = [
+    -1, 0, -1, 1, -1, 2, -1, 3,
+    -1, -2, -1, -3, -1, -4, -1, -5,
+    -1, -6, -1, -7, -1, -8, -1, -9,
+  ];
   let detMode = 0;
   let topCanvas = null;
 
@@ -1101,7 +1107,7 @@
     try {
       await localDetectTick();
     } finally {
-      setTimeout(detLoop, 20);
+      setTimeout(detLoop, 0);
     }
   }
   detLoop();
