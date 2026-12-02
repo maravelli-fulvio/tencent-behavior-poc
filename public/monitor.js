@@ -12,6 +12,8 @@
   let playUrl = "";
   let zone = [];
   let serverTracks = { people: [], objects: [], zoneLiveHit: false };
+  // objetos vistos pelo detector local (ao vivo), chave: classe + posição
+  let liveObjs = [];
   let displayPeople = [];
   let lastAnalysis = null;
   let started = false;
@@ -331,8 +333,13 @@
       return;
     }
 
+    // objetos ao vivo (detector local); TokenHub só preenche o que o local não viu
+    liveObjs.forEach((o) =>
+      drawBox(octx, rect, o, COLORS.objeto, o.label, { predicted: false, stale: false })
+    );
     (serverTracks.objects || [])
       .filter((o) => (o.ageSec == null || o.ageSec < 45) && o.w >= 2 && o.h >= 2)
+      .filter((o) => !liveObjs.some((l) => l.label === o.label && iouPct(l, o) >= 0.2))
       .forEach((o) =>
         drawBox(octx, rect, o, COLORS.objeto, o.label || "objeto", {
           predicted: false,
@@ -536,7 +543,7 @@
 
   function updateCountChip() {
     const nP = displayPeople.length;
-    const nO = (serverTracks.objects || []).length;
+    const nO = liveObjs.length || (serverTracks.objects || []).length;
     const ageTxt =
       Number.isFinite(lastPosAgeSec) ? ` · pos ${lastPosAgeSec.toFixed(1)}s` : "";
     $("countChip").textContent = hasFirstBox
@@ -783,8 +790,64 @@
   // análises). Não substitui o TokenHub: só preenche lacunas do rastreador.
   const LOCAL_DET_MS = 250;
   const LOCAL_DET_MIN_SCORE = 0.45;
+  const LOCAL_OBJ_MIN_SCORE = 0.3;
+  const OBJ_TTL_MS = 1500;
+  const OBJ_PT = {
+    chair: "cadeira", tv: "monitor", laptop: "notebook", keyboard: "teclado",
+    mouse: "mouse", "cell phone": "celular", couch: "sofá", "potted plant": "planta",
+    cup: "copo", bottle: "garrafa", backpack: "mochila", handbag: "bolsa",
+    book: "livro", clock: "relógio", bench: "banco", suitcase: "mala",
+    umbrella: "guarda-chuva", vase: "vaso", bowl: "tigela",
+  };
   let localDetector = null;
   let localDetBusy = false;
+  let detMode = 0; // alterna: 0 = frame inteiro, 1 = topo (fundo da sala)
+  let topCanvas = null;
+
+  function iouPct(a, b) {
+    const ix = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x));
+    const iy = Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+    const inter = ix * iy;
+    const union = a.w * a.h + b.w * b.h - inter;
+    return union > 0 ? inter / union : 0;
+  }
+
+  // Suaviza: mesma classe + sobreposição → atualiza; sem par → nova; expira.
+  function mergeLiveObjs(dets, now) {
+    const next = [];
+    const used = new Set();
+    for (const d of dets) {
+      let best = null;
+      let bestIou = 0.3;
+      liveObjs.forEach((o, i) => {
+        if (used.has(i) || o.label !== d.label) return;
+        const v = iouPct(o, d);
+        if (v > bestIou) {
+          bestIou = v;
+          best = i;
+        }
+      });
+      if (best !== null) {
+        used.add(best);
+        const o = liveObjs[best];
+        next.push({
+          label: d.label,
+          x: o.x * 0.5 + d.x * 0.5,
+          y: o.y * 0.5 + d.y * 0.5,
+          w: o.w * 0.5 + d.w * 0.5,
+          h: o.h * 0.5 + d.h * 0.5,
+          seenAt: now,
+        });
+      } else {
+        next.push({ ...d, seenAt: now });
+      }
+    }
+    // mantém objetos vistos há pouco que não apareceram neste tick
+    liveObjs.forEach((o, i) => {
+      if (!used.has(i) && now - o.seenAt < OBJ_TTL_MS) next.push(o);
+    });
+    liveObjs = next;
+  }
 
   function loadScript(src) {
     return new Promise((resolve, reject) => {
@@ -822,10 +885,24 @@
     if (!vw || !vh) return;
     localDetBusy = true;
     try {
-      const preds = await localDetector.detect(video, 12, LOCAL_DET_MIN_SCORE);
+      // Alterna frame inteiro e topo do frame (fundo da sala): o topo entra no
+      // modelo com mais resolução, então pessoas e objetos lá no fundo aparecem.
+      const topMode = detMode === 1;
+      detMode = 1 - detMode;
+      let source = video;
+      let cropH = vh;
+      if (topMode) {
+        cropH = Math.round(vh * 0.55);
+        if (!topCanvas) topCanvas = document.createElement("canvas");
+        topCanvas.width = vw;
+        topCanvas.height = cropH;
+        topCanvas.getContext("2d").drawImage(video, 0, 0, vw, cropH, 0, 0, vw, cropH);
+        source = topCanvas;
+      }
+      const preds = await localDetector.detect(source, 20, LOCAL_OBJ_MIN_SCORE);
       const boxes = [];
+      const objs = [];
       for (const p of preds) {
-        if (p.class !== "person") continue;
         const [bx, by, bw, bh] = p.bbox;
         const box = {
           x: (bx / vw) * 100,
@@ -833,13 +910,23 @@
           w: (bw / vw) * 100,
           h: (bh / vh) * 100,
         };
-        if (box.w < 0.8 || box.h < 2) continue;
-        boxes.push(box);
+        if (p.class === "person") {
+          if (p.score < LOCAL_DET_MIN_SCORE) continue;
+          if (box.w < 0.8 || box.h < 2) continue;
+          boxes.push(box);
+        } else if (OBJ_PT[p.class]) {
+          if (box.w < 0.6 || box.h < 1) continue;
+          objs.push({ ...box, label: OBJ_PT[p.class] });
+        }
       }
       const res = motion.applyDetections(boxes, Date.now());
+      mergeLiveObjs(objs, Date.now());
       if (res.matched || res.added) {
         hasFirstBox = true;
         mergeDisplayPeople();
+      }
+      if (res.matched || res.added || objs.length) {
+        hasFirstBox = true;
         updateCountChip();
       }
     } catch (_) {
