@@ -99,6 +99,10 @@
     };
   }
 
+  const LOCAL_ID_BASE = 90000;
+  const LOCAL_MAX_MISSES = 8;
+  const LOCAL_MAX_AGE_MS = 3000;
+
   class LiveMotionTracker {
     constructor() {
       this.canvas = document.createElement("canvas");
@@ -109,6 +113,30 @@
       this.local = new Map();
       this.updates = 0;
       this.lastUpdateTs = 0;
+      this.nextLocalId = LOCAL_ID_BASE;
+    }
+
+    /**
+     * Caixa vinda do detector local (pessoa que o TokenHub ainda não listou).
+     * box em % do vídeo. Vive só no navegador até o template perder o alvo.
+     */
+    addLocal(box) {
+      const id = this.nextLocalId++;
+      this.local.set(id, {
+        trackId: id,
+        origin: "local",
+        x: box.x,
+        y: box.y,
+        w: box.w,
+        h: box.h,
+        action: "",
+        label: "pessoa",
+        anchorMs: 0,
+        updatedAt: Date.now(),
+        live: true,
+        misses: 0,
+      });
+      return id;
     }
 
     syncFromServer(people, serverTs) {
@@ -122,6 +150,7 @@
         if (!cur) {
           this.local.set(id, {
             trackId: id,
+            origin: "server",
             x: p.x,
             y: p.y,
             w: p.w,
@@ -162,8 +191,9 @@
           cur.action = p.action;
         }
       }
-      for (const id of [...this.local.keys()]) {
-        if (!seen.has(id)) this.local.delete(id);
+      // só remove tracks do servidor; caixas locais morrem por perda de alvo/idade
+      for (const [id, t] of [...this.local.entries()]) {
+        if (t.origin !== "local" && !seen.has(id)) this.local.delete(id);
       }
     }
 
@@ -202,25 +232,42 @@
           h: Math.max(8, t.h * sy),
         };
         const movedTo = search(gray, this.prevGray, boxPx, searchRad);
-        if (!movedTo) continue;
+        const isLocal = t.origin === "local";
+        if (!movedTo) {
+          if (isLocal) t.misses = (t.misses || 0) + 1;
+          continue;
+        }
         const nx = (movedTo.x / sx);
         const ny = (movedTo.y / sy);
         const jump = Math.hypot(nx - t.x, ny - t.y);
-        if (jump > 18) continue;
+        if (jump > 18) {
+          if (isLocal) t.misses = (t.misses || 0) + 1;
+          continue;
+        }
         t.x = clamp(nx, 0, 100 - t.w);
         t.y = clamp(ny, 0, 100 - t.h);
         t.live = true;
+        t.misses = 0;
         t.updatedAt = now;
         this.updates += 1;
         this.lastUpdateTs = now;
         moved.push({
           trackId: t.trackId,
+          origin: t.origin,
           x: t.x,
           y: t.y,
           w: t.w,
           h: t.h,
           action: t.action,
         });
+      }
+
+      // caixas locais: some quando perde o alvo ou fica velha sem atualização
+      for (const [id, t] of [...this.local.entries()]) {
+        if (t.origin !== "local") continue;
+        if (t.misses > LOCAL_MAX_MISSES || now - t.updatedAt > LOCAL_MAX_AGE_MS) {
+          this.local.delete(id);
+        }
       }
 
       this.prevGray = gray;
@@ -230,6 +277,7 @@
     list() {
       return [...this.local.values()].map((t) => ({
         trackId: t.trackId,
+        local: t.origin === "local",
         kind: "person",
         label: t.label,
         action: t.action,

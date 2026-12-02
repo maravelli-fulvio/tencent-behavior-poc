@@ -138,6 +138,7 @@
   }
 
   function personLabel(p) {
+    if (p.local) return "Pessoa";
     const tid = Number(p.trackId);
     const id = Number.isFinite(tid) ? `#${tid}` : "";
     // postura só se fresca (servidor já zera action vencida)
@@ -445,12 +446,14 @@
       mergeDisplayPeople();
       updateCountChip();
       const now = Date.now();
-      if (now - lastLivePost > 180) {
+      // caixas locais (detector no navegador) não existem no servidor
+      const serverMoved = moved.filter((m) => m.origin !== "local");
+      if (serverMoved.length && now - lastLivePost > 180) {
         lastLivePost = now;
         fetch("/api/tracks/live", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ people: moved, ts: new Date().toISOString() }),
+          body: JSON.stringify({ people: serverMoved, ts: new Date().toISOString() }),
         }).catch(() => {});
       }
     }
@@ -634,4 +637,95 @@
   setInterval(refreshStatus, 4000);
   setInterval(pollTracks, trackPollMs);
   setInterval(motionTick, 100);
+
+  // ── Detector local (COCO-SSD no navegador) ─────────────────────────────
+  // Cria caixa para pessoa que o TokenHub ainda não listou (entrou/saiu entre
+  // análises). Não substitui o TokenHub: só preenche lacunas do rastreador.
+  const LOCAL_DET_MS = 350;
+  const LOCAL_DET_MIN_SCORE = 0.45;
+  const LOCAL_DET_MAX_IOU = 0.25;
+  let localDetector = null;
+  let localDetBusy = false;
+
+  function loadScript(src) {
+    return new Promise((resolve, reject) => {
+      const s = document.createElement("script");
+      s.src = src;
+      s.onload = resolve;
+      s.onerror = () => reject(new Error("falha ao carregar " + src));
+      document.head.appendChild(s);
+    });
+  }
+
+  async function loadLocalDetector() {
+    try {
+      if (!window.tf) {
+        await loadScript(
+          "https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"
+        );
+      }
+      if (!window.cocoSsd) {
+        await loadScript(
+          "https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"
+        );
+      }
+      localDetector = await window.cocoSsd.load({ base: "lite_mobilenet_v2" });
+    } catch (err) {
+      console.warn("detector local:", err && err.message ? err.message : err);
+    }
+  }
+
+  function boxIoUPct(a, b) {
+    const ax2 = a.x + a.w;
+    const ay2 = a.y + a.h;
+    const bx2 = b.x + b.w;
+    const by2 = b.y + b.h;
+    const ix = Math.max(0, Math.min(ax2, bx2) - Math.max(a.x, b.x));
+    const iy = Math.max(0, Math.min(ay2, by2) - Math.max(a.y, b.y));
+    const inter = ix * iy;
+    const union = a.w * a.h + b.w * b.h - inter;
+    return union > 0 ? inter / union : 0;
+  }
+
+  async function localDetectTick() {
+    if (localDetBusy || !localDetector) return;
+    if (!videoAvailable || video.readyState < 2) return;
+    const vw = video.videoWidth;
+    const vh = video.videoHeight;
+    if (!vw || !vh) return;
+    localDetBusy = true;
+    try {
+      const preds = await localDetector.detect(video, 12, LOCAL_DET_MIN_SCORE);
+      const known = motion.list();
+      let added = 0;
+      for (const p of preds) {
+        if (p.class !== "person") continue;
+        const [bx, by, bw, bh] = p.bbox;
+        const box = {
+          x: (bx / vw) * 100,
+          y: (by / vh) * 100,
+          w: (bw / vw) * 100,
+          h: (bh / vh) * 100,
+        };
+        if (box.w < 0.8 || box.h < 2) continue;
+        const dup = known.some((k) => boxIoUPct(box, k) >= LOCAL_DET_MAX_IOU);
+        if (dup) continue;
+        motion.addLocal(box);
+        known.push({ ...box, trackId: -1 });
+        added += 1;
+      }
+      if (added) {
+        hasFirstBox = true;
+        mergeDisplayPeople();
+        updateCountChip();
+      }
+    } catch (_) {
+      /* frame ainda não pronto */
+    } finally {
+      localDetBusy = false;
+    }
+  }
+
+  loadLocalDetector();
+  setInterval(localDetectTick, LOCAL_DET_MS);
 })();
