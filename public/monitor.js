@@ -836,7 +836,7 @@
   const LOCAL_DET_MIN_SCORE = 0.32;
   const LOCAL_OBJ_MIN_SCORE = 0.12;
   // cada recorte roda a cada ~2 s; a caixa de objeto precisa sobreviver a esse ciclo
-  const OBJ_TTL_MS = 3500;
+  const OBJ_TTL_MS = 9000;
   // Só o que importa para o monitoramento: cadeira, monitor e notebook.
   const OBJ_PT = { chair: "cadeira", tv: "monitor", laptop: "notebook" };
   const NEW_PERSON_ANALYZE_MS = 15000;
@@ -1251,7 +1251,7 @@
     } catch (e) {
       yoloStats.err = String(e && e.message ? e.message : e);
     } finally {
-      setTimeout(yoloLoop, yoloReady ? 0 : 400);
+      setTimeout(yoloLoop, yoloReady ? 14 : 400);
     }
   }
 
