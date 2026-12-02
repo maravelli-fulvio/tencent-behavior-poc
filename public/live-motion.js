@@ -105,6 +105,7 @@
   const SERVER_BOX_FRESH_MS = 1500;
   const SERVER_TRACK_HOLD_MS = 6000;
   const LOCAL_DET_GRACE_MS = 1500;
+  const LOCAL_HOLD_MS = 5000;
   const MAX_DRIFT_PCT = 5;
 
   function boxIoU(a, b) {
@@ -373,10 +374,16 @@
       // arrasta a caixa para uma cadeira/monitor parecido e ela vira fantasma.
       for (const [id, t] of [...this.local.entries()]) {
         if (t.origin !== "local") continue;
+        // pessoa sentada some do detector por instantes: se o template ainda a segue
+        // (e a deriva é limitada à última detecção), segura a caixa até LOCAL_HOLD_MS
+        const stillTracked =
+          t.trackedAt &&
+          now - t.trackedAt <= 1000 &&
+          now - (t.detAt || 0) <= LOCAL_HOLD_MS;
         if (
           t.misses > LOCAL_MAX_MISSES ||
           now - t.updatedAt > LOCAL_MAX_AGE_MS ||
-          now - (t.detAt || 0) > LOCAL_DET_GRACE_MS
+          (now - (t.detAt || 0) > LOCAL_DET_GRACE_MS && !stillTracked)
         ) {
           this.local.delete(id);
         }
