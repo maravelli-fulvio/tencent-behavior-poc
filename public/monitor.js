@@ -1008,6 +1008,9 @@
         if (p.class === "person") {
           if (p.score < LOCAL_DET_MIN_SCORE) continue;
           if (cropRect) {
+            // pessoa só do recorte topo-direita (entrada), com score alto; nos outros
+            // recortes o encosto da cadeira vira "pessoa" falsa
+            if (-step - 2 !== 3 || p.score < 0.45) continue;
             // no recorte, pessoa cortada pela borda não é confiável: descarta
             const m = 0.4;
             const x0 = cropRect[0] * 100, y0 = cropRect[1] * 100;
@@ -1026,6 +1029,8 @@
             // monitor/notebook: no fundo (topo do frame) são pequenos; caixa gigante
             // = várias telas juntas (falso positivo)
             if (p.score < 0.22 || box.w < 0.6 || box.h < 1) continue;
+            // mesa/parede escura do canto direito vira "monitor" falso
+            if (p.class === "tv" && box.x > 86 && box.y < 62) continue;
             const maxArea = box.y < 35 ? 120 : 450;
             if (box.w > 25 || box.h > 30 || box.w * box.h > maxArea) continue;
           }
