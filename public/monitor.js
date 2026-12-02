@@ -830,9 +830,11 @@
     [0.3, 0.45, 0.45, 0.55],
     [0.55, 0.4, 0.35, 0.6],
     [0.0, 0.45, 0.4, 0.55],
+    // topo direita: entrada/fundo, onde pessoa em pé some no frame inteiro
+    [0.6, 0.0, 0.4, 0.6],
   ];
   const CROP_SCALE = 1.5;
-  const TILE_SEQ = [-1, 0, -2, 1, -1, 2, -3, 3, -1, 0, -4, 1];
+  const TILE_SEQ = [-1, 0, -2, 1, -1, 2, -3, 3, -1, 0, -4, 1, -5, 2];
   let detMode = 0;
   let topCanvas = null;
 
@@ -947,11 +949,13 @@
       let sh = vh;
       let sc = 1;
       const isCrop = step <= -2;
+      let cropRect = null;
       if (step >= 0 || isCrop) {
         let rect;
         if (isCrop) {
           const c = CROPS[-step - 2];
           rect = [c[0], c[1], c[2], c[3]];
+          cropRect = rect;
           sc = CROP_SCALE;
         } else {
           rect = [TILES[step][0], TILES[step][1], TILE_SIZE, TILE_SIZE];
@@ -980,8 +984,14 @@
           h: (rh / sc / vh) * 100,
         };
         if (p.class === "person") {
-          if (isCrop) continue; // recorte só para cadeira
           if (p.score < LOCAL_DET_MIN_SCORE) continue;
+          if (cropRect) {
+            // no recorte, pessoa cortada pela borda não é confiável: descarta
+            const m = 0.4;
+            const x0 = cropRect[0] * 100, y0 = cropRect[1] * 100;
+            const x1 = x0 + cropRect[2] * 100, y1 = y0 + cropRect[3] * 100;
+            if (box.x <= x0 + m || box.y <= y0 + m || box.x + box.w >= x1 - m || box.y + box.h >= y1 - m) continue;
+          }
           if (box.w < 0.8 || box.h < 2) continue;
           boxes.push(box);
         } else if (OBJ_PT[p.class]) {
