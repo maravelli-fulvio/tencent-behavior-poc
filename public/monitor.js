@@ -1021,6 +1021,8 @@
         };
         if (p.class === "person") {
           if (p.score < LOCAL_DET_MIN_SCORE) continue;
+          // encosto de cadeira vazia com score baixo vira "pessoa" falsa
+          if (p.score < 0.6 && STATIC_CHAIRS.some((c) => iouPct(box, c) >= 0.35)) continue;
           if (cropRect) {
             // pessoa só do recorte topo-direita (entrada), com score alto; nos outros
             // recortes o encosto da cadeira vira "pessoa" falsa
