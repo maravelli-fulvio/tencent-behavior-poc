@@ -421,7 +421,8 @@
         enableWorker: true,
         lowLatencyMode: true,
         liveSyncDurationCount: 1,
-        liveMaxLatencyDurationCount: 3,
+        // pula para o vivo se ficar ~2 segmentos (~8 s) atrás
+        liveMaxLatencyDurationCount: 2,
         maxLiveSyncPlaybackRate: 1.5,
       });
       hls.loadSource(url);
@@ -996,5 +997,14 @@
   }
 
   loadLocalDetector();
-  setInterval(localDetectTick, LOCAL_DET_MS);
+  // Loop encadeado: a próxima detecção começa logo que a atual termina
+  // (inferência ~70–110 ms), em vez de esperar um intervalo fixo. Caixa mais velha.
+  async function detLoop() {
+    try {
+      await localDetectTick();
+    } finally {
+      setTimeout(detLoop, 20);
+    }
+  }
+  detLoop();
 })();
