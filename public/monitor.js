@@ -912,6 +912,32 @@
     return union > 0 ? inter / union : 0;
   }
 
+  // Objetos do YOLO: atualiza o que já existe (mesma classe + sobreposição) e cria o resto.
+  function mergeYoloObjs(dets, now) {
+    for (const d of dets) {
+      let best = null;
+      let bestIou = 0.3;
+      for (const o of liveObjs) {
+        if (o.label !== d.label) continue;
+        const v = iouPct(o, d);
+        if (v > bestIou) {
+          bestIou = v;
+          best = o;
+        }
+      }
+      if (best) {
+        best.x = best.x * 0.5 + d.x * 0.5;
+        best.y = best.y * 0.5 + d.y * 0.5;
+        best.w = best.w * 0.5 + d.w * 0.5;
+        best.h = best.h * 0.5 + d.h * 0.5;
+        best.seenAt = now;
+      } else {
+        liveObjs.push({ label: d.label, x: d.x, y: d.y, w: d.w, h: d.h, seenAt: now });
+      }
+    }
+    liveObjs = liveObjs.filter((o) => now - o.seenAt < OBJ_TTL_MS);
+  }
+
   // Suaviza: mesma classe + sobreposição → atualiza; sem par → nova; expira.
   function mergeLiveObjs(dets, now) {
     const next = [];
@@ -1252,6 +1278,47 @@
       else nextPending.push({ x: b.x, y: b.y, w: b.w, h: b.h, at: nowMs });
     }
     yoloPending = nextPending.concat(yoloPending.filter((p) => nowMs - p.at <= 1500)).slice(0, 30);
+    // Objetos no MESMO tensor do YOLO (classes COCO: 56 cadeira, 62 tv, 63 notebook).
+    // Cadeira vazia/escura que o COCO-SSD perde ainda é pega aqui.
+    const yoloObjs = [];
+    for (const oc of [
+      { cls: 56, label: "cadeira", min: 0.22 },
+      { cls: 62, label: "monitor", min: 0.3 },
+      { cls: 63, label: "notebook", min: 0.3 },
+    ]) {
+      const cand = [];
+      const base = (4 + oc.cls) * N;
+      for (let j = 0; j < N; j++) {
+        const s = data[base + j];
+        if (s < oc.min) continue;
+        const bw = data[2 * N + j];
+        const bh = data[3 * N + j];
+        const bx = data[j];
+        const by = data[N + j];
+        const box = {
+          x: ((sx + (bx - bw / 2 - padX) / sc) / vw) * 100,
+          y: ((sy + (by - bh / 2 - padY) / sc) / vh) * 100,
+          w: (bw / sc / vw) * 100,
+          h: (bh / sc / vh) * 100,
+        };
+        if (oc.label === "cadeira") {
+          if (box.w < 1.5 || box.w > 35 || box.h > 45 || box.w * box.h > 900) continue;
+        } else {
+          if (box.w < 0.6 || box.h < 1 || box.w > 25 || box.h > 30) continue;
+          if (box.w * box.h > (box.y < 35 ? 120 : 450)) continue;
+          // mesmas proteções de monitor usadas no COCO (parede/mesa escura)
+          if (oc.label === "monitor" && box.x > 86 && box.y < 62) continue;
+          if (oc.label === "monitor" && box.x + box.w / 2 > 76 && box.y + box.h < 66) continue;
+        }
+        cand.push({ ...box, score: s, label: oc.label });
+      }
+      cand.sort((a, b) => b.score - a.score);
+      for (const c of cand) {
+        if (yoloObjs.some((o) => o.label === c.label && iouPct(o, c) > 0.5)) continue;
+        yoloObjs.push(c);
+      }
+    }
+    mergeYoloObjs(yoloObjs, nowMs);
     const res = motion.applyDetections(passed, nowMs);
     if (res.added > 0 && !busy && Date.now() - lastNewPersonAnalyze > NEW_PERSON_ANALYZE_MS) {
       lastNewPersonAnalyze = Date.now();
