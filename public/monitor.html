@@ -4,7 +4,7 @@
   <meta charset="utf-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <title>Tencent Cloud · Behavior Monitor</title>
-  <link rel="stylesheet" href="/monitor.css?v=11"/>
+  <link rel="stylesheet" href="/monitor.css?v=12"/>
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js"></script>
 </head>
 <body>
@@ -89,11 +89,11 @@
       </section>
 
       <section>
-        <h2>Legenda</h2>
-        <div class="legend">
-          <span class="p">Pessoa (track)</span>
-          <span class="o">Objeto estável</span>
-          <span class="z">Área restrita (porta)</span>
+        <h2>Camadas</h2>
+        <div class="legend" id="layerMenu" role="group" aria-label="Camadas exibidas no vídeo">
+          <button type="button" class="layer p on" data-layer="people" aria-pressed="true"><span class="sw"></span>Pessoas</button>
+          <button type="button" class="layer o on" data-layer="objects" aria-pressed="true"><span class="sw"></span>Objetos (cadeira, monitor, notebook)</button>
+          <button type="button" class="layer z on" data-layer="zone" aria-pressed="true"><span class="sw"></span>Área restrita (porta)</button>
         </div>
       </section>
 
@@ -110,6 +110,6 @@
   </main>
 
   <script src="/live-motion.js?v=26"></script>
-  <script src="/monitor.js?v=53"></script>
+  <script src="/monitor.js?v=54"></script>
 </body>
 </html>

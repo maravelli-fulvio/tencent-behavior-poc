@@ -336,6 +336,37 @@
     lastPosAgeSec = ages.length ? Math.min(...ages) : null;
   }
 
+  // Menu de camadas (pessoas / objetos / área restrita). Escolha salva no navegador.
+  const LAYERS_KEY = "tencent-layers-v1";
+  const layers = Object.assign(
+    { people: true, objects: true, zone: true },
+    (() => {
+      try {
+        return JSON.parse(localStorage.getItem(LAYERS_KEY) || "{}");
+      } catch (_) {
+        return {};
+      }
+    })()
+  );
+  function applyLayerMenu() {
+    document.querySelectorAll("#layerMenu .layer").forEach((b) => {
+      const on = !!layers[b.dataset.layer];
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-pressed", String(on));
+    });
+  }
+  document.querySelectorAll("#layerMenu .layer").forEach((b) =>
+    b.addEventListener("click", () => {
+      const k = b.dataset.layer;
+      layers[k] = !layers[k];
+      try {
+        localStorage.setItem(LAYERS_KEY, JSON.stringify(layers));
+      } catch (_) {}
+      applyLayerMenu();
+    })
+  );
+  applyLayerMenu();
+
   function paintLiveFixed() {
     syncCanvas(overlay, video);
     const rect = contentRect(video, overlay);
@@ -356,7 +387,7 @@
       return;
     }
 
-    drawZone(octx, rect, zone, doorHot || !!serverTracks.zoneLiveHit);
+    if (layers.zone) drawZone(octx, rect, zone, doorHot || !!serverTracks.zoneLiveHit);
 
     if (!hasFirstBox) {
       paintCount++;
@@ -365,18 +396,20 @@
 
     // objetos ao vivo (detector local); TokenHub só preenche o que o local não viu
     // Objetos só do detector ao vivo: caixas do TokenHub chegam ~5 s atrasadas.
-    liveObjs.forEach((o) =>
-      drawBox(octx, rect, o, COLORS.objetoClaro, o.label, { predicted: false, stale: false })
-    );
-    STATIC_CHAIRS.forEach((c) => {
-      if (liveObjs.some((o) => o.label === "cadeira" && iouPct(o, c) >= 0.25)) return;
-      drawBox(octx, rect, c, COLORS.objetoClaro, "cadeira", { predicted: false, stale: false });
-    });
+    if (layers.objects) {
+      liveObjs.forEach((o) =>
+        drawBox(octx, rect, o, COLORS.objetoClaro, o.label, { predicted: false, stale: false })
+      );
+      STATIC_CHAIRS.forEach((c) => {
+        if (liveObjs.some((o) => o.label === "cadeira" && iouPct(o, c) >= 0.25)) return;
+        drawBox(octx, rect, c, COLORS.objetoClaro, "cadeira", { predicted: false, stale: false });
+      });
+    }
 
     // Pessoas: ordena (ao vivo primeiro, depois maior) e não desenha caixa
     // quase em cima de outra já desenhada (evita pilha de caixas).
     const drawn = [];
-    const ordered = [...displayPeople].sort(
+    const ordered = !layers.people ? [] : [...displayPeople].sort(
       (a, b) =>
         (b.live ? 1 : 0) - (a.live ? 1 : 0) || b.w * b.h - a.w * a.h
     );
@@ -401,7 +434,7 @@
       });
     });
 
-    if (Date.now() < doorBannerUntil) drawBanner(octx, rect, doorBannerText);
+    if (layers.zone && Date.now() < doorBannerUntil) drawBanner(octx, rect, doorBannerText);
 
     paintCount++;
     const elapsed = performance.now() - paintWindowStart;
@@ -423,11 +456,13 @@
       actx.fillText("Vídeo indisponível", 16, 28);
       return;
     }
-    drawZone(actx, rect, zone, !!lastAnalysis.detections.zoneHit);
+    if (layers.zone) drawZone(actx, rect, zone, !!lastAnalysis.detections.zoneHit);
     const det = lastAnalysis.detections;
-    (det.objects || []).forEach((o) =>
-      drawBox(actx, rect, o, COLORS.objeto, o.label || "objeto", {})
-    );
+    if (layers.objects)
+      (det.objects || []).forEach((o) =>
+        drawBox(actx, rect, o, COLORS.objeto, o.label || "objeto", {})
+      );
+    if (layers.people)
     (det.people || []).forEach((p) => {
       const lab = p.action ? `pessoa · ${p.action}` : "pessoa";
       drawBox(actx, rect, p, COLORS.pessoa, lab, {});
