@@ -937,7 +937,30 @@
         liveObjs.push({ label: d.label, x: d.x, y: d.y, w: d.w, h: d.h, seenAt: now });
       }
     }
-    liveObjs = liveObjs.filter((o) => now - o.seenAt < OBJ_TTL_MS);
+    liveObjs = dedupeLiveObjs(liveObjs.filter((o) => now - o.seenAt < OBJ_TTL_MS));
+  }
+
+  // COCO e YOLO podem achar a mesma cadeira com caixas levemente diferentes: fica uma só.
+  function dedupeLiveObjs(list) {
+    const out = [];
+    for (const o of list) {
+      const dup = out.some(
+        (k) =>
+          k.label === o.label &&
+          (iouPct(k, o) >= 0.25 || overlapMinPct(k, o) >= 0.75)
+      );
+      if (!dup) out.push(o);
+      else {
+        // mantém a mais recente (posição e idade)
+        const k = out.find(
+          (k2) =>
+            k2.label === o.label &&
+            (iouPct(k2, o) >= 0.25 || overlapMinPct(k2, o) >= 0.75)
+        );
+        if (k && o.seenAt > k.seenAt) Object.assign(k, o);
+      }
+    }
+    return out;
   }
 
   // Suaviza: mesma classe + sobreposição → atualiza; sem par → nova; expira.
@@ -974,7 +997,7 @@
     liveObjs.forEach((o, i) => {
       if (!used.has(i) && now - o.seenAt < OBJ_TTL_MS) next.push(o);
     });
-    liveObjs = next;
+    liveObjs = dedupeLiveObjs(next);
   }
 
   function loadScript(src) {
