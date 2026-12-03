@@ -397,11 +397,16 @@
     // objetos ao vivo (detector local); TokenHub só preenche o que o local não viu
     // Objetos só do detector ao vivo: caixas do TokenHub chegam ~5 s atrasadas.
     if (layers.objects) {
-      liveObjs.forEach((o) =>
-        drawBox(octx, rect, o, COLORS.objetoClaro, o.label, { predicted: false, stale: false })
-      );
+      const objDrawn = [];
+      liveObjs.forEach((o) => {
+        // nunca desenha duas caixas da mesma coisa (pilha de caixas)
+        if (objDrawn.some((k) => objSame(k, o))) return;
+        objDrawn.push(o);
+        drawBox(octx, rect, o, COLORS.objetoClaro, o.label, { predicted: false, stale: false });
+      });
       STATIC_CHAIRS.forEach((c) => {
-        if (liveObjs.some((o) => o.label === "cadeira" && iouPct(o, c) >= 0.25)) return;
+        const cc = { ...c, label: "cadeira" };
+        if (objDrawn.some((o) => objSame(o, cc))) return;
         drawBox(octx, rect, c, COLORS.objetoClaro, "cadeira", { predicted: false, stale: false });
       });
     }
@@ -873,7 +878,7 @@
   const LOCAL_DET_MIN_SCORE = 0.32;
   const LOCAL_OBJ_MIN_SCORE = 0.12;
   // cada recorte roda a cada ~2 s; a caixa de objeto precisa sobreviver a esse ciclo
-  const OBJ_TTL_MS = 9000;
+  const OBJ_TTL_MS = 5000;
   // Só o que importa para o monitoramento: cadeira, monitor e notebook.
   const OBJ_PT = { chair: "cadeira", tv: "monitor", laptop: "notebook" };
   const NEW_PERSON_ANALYZE_MS = 15000;
@@ -975,23 +980,23 @@
     liveObjs = dedupeLiveObjs(liveObjs.filter((o) => now - o.seenAt < OBJ_TTL_MS));
   }
 
+  // Mesma classe e mesma coisa: sobreposição fraca já basta (COCO e YOLO diferem no tamanho).
+  function objSame(a, b) {
+    return (
+      a.label === b.label &&
+      (iouPct(a, b) >= 0.15 || overlapMinPct(a, b) >= 0.5)
+    );
+  }
+
   // COCO e YOLO podem achar a mesma cadeira com caixas levemente diferentes: fica uma só.
   function dedupeLiveObjs(list) {
     const out = [];
     for (const o of list) {
-      const dup = out.some(
-        (k) =>
-          k.label === o.label &&
-          (iouPct(k, o) >= 0.25 || overlapMinPct(k, o) >= 0.75)
-      );
+      const dup = out.some((k) => objSame(k, o));
       if (!dup) out.push(o);
       else {
         // mantém a mais recente (posição e idade)
-        const k = out.find(
-          (k2) =>
-            k2.label === o.label &&
-            (iouPct(k2, o) >= 0.25 || overlapMinPct(k2, o) >= 0.75)
-        );
+        const k = out.find((k2) => objSame(k2, o));
         if (k && o.seenAt > k.seenAt) Object.assign(k, o);
       }
     }
