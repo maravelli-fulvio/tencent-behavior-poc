@@ -1299,7 +1299,12 @@
     null, [0.2, 0, 0.3, 0.45],
     null, [0.4, 0, 0.3, 0.45],
     null, [0.6, 0, 0.4, 0.6],
-    null, [0.68, 0.45, 0.32, 0.55],
+  ];
+  // Cadeiras de perfil na bancada direita (encosto vazado em tela preta):
+  // validadas visualmente pelos pixels escuros do encosto no frame atual.
+  const RIGHT_PROFILE_CHAIRS = [
+    { x: 82.0, y: 49.0, w: 9.5, h: 18.5 },
+    { x: 78.5, y: 61.5, w: 11.0, h: 22.5 },
   ];
   const YOLO_STRONG_SCORE = 0.62;
   let yoloPending = [];
@@ -1472,6 +1477,27 @@
         )
           continue;
         yoloObjs.push(c);
+      }
+    }
+    if (!reg) {
+      for (const rc of RIGHT_PROFILE_CHAIRS) {
+        if (yoloObjs.some((o) => o.label === "cadeira" && iouPct(o, rc) > 0.3)) continue;
+        const x0 = Math.max(0, Math.floor(padX + (rc.x / 100) * dw));
+        const y0 = Math.max(0, Math.floor(padY + (rc.y / 100) * dh));
+        const x1 = Math.min(YOLO_SIZE, Math.ceil(padX + ((rc.x + rc.w) / 100) * dw));
+        const y1 = Math.min(YOLO_SIZE, Math.ceil(padY + ((rc.y + rc.h) / 100) * dh));
+        let dark = 0, total = 0;
+        for (let py = y0; py < y1; py += 2) {
+          for (let px = x0; px < x1; px += 2) {
+            const idx = (py * YOLO_SIZE + px) * 4;
+            const lum = (d[idx] + d[idx + 1] + d[idx + 2]) / 3;
+            if (lum < 65) dark++;
+            total++;
+          }
+        }
+        if (total > 0 && dark / total >= 0.14) {
+          yoloObjs.push({ ...rc, label: "cadeira", score: 0.45 });
+        }
       }
     }
     mergeYoloObjs(yoloObjs, nowMs);
