@@ -54,6 +54,8 @@
     { x: 19.5, y: 13.5, w: 6, h: 7.5 },
     { x: 23.8, y: 9.5, w: 4, h: 8 },
     { x: 14.5, y: 11, w: 3.8, h: 7 },
+    // cadeira de tela (canto inferior direito), cortada pela borda do frame
+    { x: 75, y: 74, w: 11, h: 26 },
   ];
 
   function setPill(el, mode, text) {
