@@ -40,23 +40,26 @@
     zona: "#e74c3c",
   };
 
-  // Cadeiras vazias do fundo/lado esquerdo (malha preta vista de cima): COCO e
-  // TokenHub não as enxergam (score < 0.1), mas a câmera é fixa e a cadeira é
-  // estática. Medidas sobre o frame real (% do vídeo). Só aparece se nenhuma
-  // cadeira detectada ao vivo já cobre o mesmo lugar.
+  // Cadeiras estáticas NÃO são mais desenhadas sem evidência visual atual.
+  // Mantido apenas como referência para evitar falso positivo de "pessoa" em
+  // encostos de cadeira vazios (score baixo).
   const STATIC_CHAIRS = [
     { x: 19.5, y: 28, w: 6.5, h: 9 },
-    { x: 25, y: 39.5, w: 8, h: 19 }, // cadeira do meio (lado esquerdo)
+    { x: 25, y: 39.5, w: 8, h: 19 },
     { x: 11.5, y: 62, w: 10.5, h: 13 },
-    { x: 30, y: 17, w: 6.5, h: 10 }, // cadeira com casaco
+    { x: 30, y: 17, w: 6.5, h: 10 },
     { x: 5.5, y: 30, w: 6.5, h: 7 },
     { x: 7.5, y: 37, w: 6.5, h: 8 },
     { x: 19.5, y: 13.5, w: 6, h: 7.5 },
     { x: 23.8, y: 9.5, w: 4, h: 8 },
     { x: 14.5, y: 11, w: 3.8, h: 7 },
-    // cadeira de tela (canto inferior direito), cortada pela borda do frame
     { x: 75, y: 74, w: 11, h: 26 },
   ];
+  let diagMode = new URLSearchParams(location.search).get("diag") === "1";
+  window.__setDiag = (on) => {
+    diagMode = !!on;
+    paintLiveFixed();
+  };
 
   function setPill(el, mode, text) {
     el.classList.remove("on", "warn", "off");
@@ -350,7 +353,7 @@
   );
   function applyLayerMenu() {
     document.querySelectorAll("#layerMenu .layer").forEach((b) => {
-      const on = !!layers[b.dataset.layer];
+      const on = b.dataset.layer === "diag" ? diagMode : !!layers[b.dataset.layer];
       b.classList.toggle("on", on);
       b.setAttribute("aria-pressed", String(on));
     });
@@ -358,7 +361,12 @@
   document.querySelectorAll("#layerMenu .layer").forEach((b) =>
     b.addEventListener("click", () => {
       const k = b.dataset.layer;
-      layers[k] = !layers[k];
+      if (k === "diag") {
+        diagMode = !diagMode;
+        layers.diag = diagMode;
+      } else {
+        layers[k] = !layers[k];
+      }
       try {
         localStorage.setItem(LAYERS_KEY, JSON.stringify(layers));
       } catch (_) {}
@@ -396,19 +404,31 @@
 
     // objetos ao vivo (detector local); TokenHub só preenche o que o local não viu
     // Objetos só do detector ao vivo: caixas do TokenHub chegam ~5 s atrasadas.
+    // Sem STATIC_CHAIRS sem evidência visual atual (evita cadeira desenhada sobre tela).
     if (layers.objects) {
+      const nowPaint = Date.now();
       const objDrawn = [];
-      liveObjs.forEach((o) => {
+      const diagColors = {
+        YOLO: "#f5b041",
+        COCO: "#58d68d",
+        PREV: "#bb8fce",
+        STATIC: "#ec7063",
+      };
+      // prioriza telas (monitor/notebook) com maior score para evitar sobreposição
+      const sortedObjs = [...liveObjs].sort(
+        (a, b) => (isScreen(b.label) ? 1 : 0) - (isScreen(a.label) ? 1 : 0) || (b.score || 0) - (a.score || 0)
+      );
+      sortedObjs.forEach((o) => {
         // só desenha objeto confirmado (2+ detecções) e nunca duas caixas da mesma coisa
         if ((o.hits || 1) < 2) return;
         if (objDrawn.some((k) => objSame(k, o))) return;
         objDrawn.push(o);
-        drawBox(octx, rect, o, COLORS.objetoClaro, o.label, { predicted: false, stale: false });
-      });
-      STATIC_CHAIRS.forEach((c) => {
-        const cc = { ...c, label: "cadeira" };
-        if (objDrawn.some((o) => objSame(o, cc))) return;
-        drawBox(octx, rect, c, COLORS.objetoClaro, "cadeira", { predicted: false, stale: false });
+        const isPrev = nowPaint - (o.seenAt || 0) > 900;
+        const src = o.source || "YOLO";
+        const origTag = isPrev ? `PREV:${src}` : src;
+        const color = diagMode ? (isPrev ? diagColors.PREV : diagColors[src] || COLORS.objetoClaro) : COLORS.objetoClaro;
+        const label = diagMode ? `${o.label} [${origTag}]` : o.label;
+        drawBox(octx, rect, o, color, label, { predicted: false, stale: false });
       });
     }
 
@@ -889,7 +909,7 @@
   const LOCAL_DET_MIN_SCORE = 0.32;
   const LOCAL_OBJ_MIN_SCORE = 0.12;
   // cada recorte roda a cada ~2 s; a caixa de objeto precisa sobreviver a esse ciclo
-  const OBJ_TTL_MS = 5000;
+  const OBJ_TTL_MS = 2500;
   // Só o que importa para o monitoramento: cadeira, monitor e notebook.
   const OBJ_PT = { chair: "cadeira", tv: "monitor", laptop: "notebook" };
   const NEW_PERSON_ANALYZE_MS = 15000;
@@ -965,33 +985,39 @@
     return union > 0 ? inter / union : 0;
   }
 
+  function isScreen(label) {
+    return label === "monitor" || label === "notebook";
+  }
+
   // Objetos do YOLO: atualiza o que já existe (mesma classe + sobreposição) e cria o resto.
   function mergeYoloObjs(dets, now) {
-    applyObjDets(dets, now);
+    applyObjDets(dets, now, "YOLO");
   }
 
-  // Mesma classe e mesma coisa: sobreposição fraca já basta (COCO e YOLO diferem no tamanho).
+  // Mesma coisa:
+  // - mesma classe: IoU >= 0.22 ou overlapMin >= 0.60 (preserva 2 monitores lado a lado);
+  // - monitor vs notebook no mesmo equipamento: IoU >= 0.30 ou overlapMin >= 0.65.
   function objSame(a, b) {
-    return (
-      a.label === b.label &&
-      (iouPct(a, b) >= 0.15 || overlapMinPct(a, b) >= 0.5)
-    );
+    if (a.label === b.label) {
+      return iouPct(a, b) >= 0.22 || overlapMinPct(a, b) >= 0.6;
+    }
+    if (isScreen(a.label) && isScreen(b.label)) {
+      return iouPct(a, b) >= 0.3 || overlapMinPct(a, b) >= 0.65;
+    }
+    return false;
   }
 
-  // COCO e YOLO podem achar a mesma cadeira com caixas levemente diferentes: fica uma só.
+  // COCO e YOLO podem achar o mesmo objeto com caixas levemente diferentes: fica uma só.
   function dedupeLiveObjs(list) {
     const out = [];
     for (const o of list) {
-      const dup = out.some((k) => objSame(k, o));
-      if (!dup) out.push(o);
+      const k = out.find((k2) => objSame(k2, o));
+      if (!k) out.push(o);
       else {
-        // mantém a mais recente (posição e idade)
-        const k = out.find((k2) => objSame(k2, o));
-        if (k) {
-          const hits = Math.max(k.hits || 1, o.hits || 1);
-          if (o.seenAt > k.seenAt) Object.assign(k, o);
-          k.hits = hits;
-        }
+        const hits = Math.max(k.hits || 1, o.hits || 1);
+        const keepNew = (o.score || 0) > (k.score || 0) + 0.05 || (o.seenAt > k.seenAt && (o.score || 0) >= (k.score || 0) - 0.05);
+        if (keepNew) Object.assign(k, o);
+        k.hits = hits;
       }
     }
     return out;
@@ -999,24 +1025,33 @@
 
   // Suaviza: mesma classe + sobreposição → atualiza; sem par → nova; expira.
   function mergeLiveObjs(dets, now) {
-    applyObjDets(dets, now);
+    applyObjDets(dets, now, "COCO");
   }
 
   // Objetos (COCO e YOLO passam por aqui):
   // - caixa só aparece após 2 detecções (sem piscar de falso positivo);
   // - movimento suavizado e ignora variações pequenas (sem tremor);
-  // - a mesma coisa vira uma caixa só.
-  function applyObjDets(dets, now) {
+  // - mesmo equipamento nunca ganha "monitor" e "notebook" ao mesmo tempo.
+  function applyObjDets(dets, now, source = "YOLO") {
     const used = new Set();
     for (const d of dets) {
       let bi = -1;
-      let bv = 0.2;
+      let bv = 0.22;
       liveObjs.forEach((o, i) => {
-        if (used.has(i) || o.label !== d.label) return;
+        if (used.has(i)) return;
+        const sameCls = o.label === d.label;
+        const bothScr = isScreen(o.label) && isScreen(d.label);
+        if (!sameCls && !bothScr) return;
         const v = iouPct(o, d);
-        if (v > bv) {
-          bv = v;
-          bi = i;
+        const ov = overlapMinPct(o, d);
+        const thresh = sameCls ? 0.22 : 0.3;
+        const ovThresh = sameCls ? 0.6 : 0.65;
+        if (v >= thresh || ov >= ovThresh) {
+          const scoreMatch = Math.max(v, ov * 0.8);
+          if (scoreMatch > bv) {
+            bv = scoreMatch;
+            bi = i;
+          }
         }
       });
       if (bi >= 0) {
@@ -1035,15 +1070,53 @@
           o.w += (d.w - o.w) * 0.25;
           o.h += (d.h - o.h) * 0.25;
         }
+        // se o rótulo mudou entre monitor/notebook, só troca se o score novo for maior
+        if (o.label !== d.label && (d.score || 0) > (o.score || 0) + 0.05) {
+          o.label = d.label;
+        }
+        o.score = Math.max(o.score || 0, d.score || 0);
+        o.source = source;
         o.hits = (o.hits || 1) + 1;
         o.seenAt = now;
       } else {
-        liveObjs.push({ label: d.label, x: d.x, y: d.y, w: d.w, h: d.h, seenAt: now, hits: 1 });
+        liveObjs.push({
+          label: d.label,
+          x: d.x,
+          y: d.y,
+          w: d.w,
+          h: d.h,
+          score: d.score || 0,
+          source,
+          seenAt: now,
+          hits: 1,
+        });
         used.add(liveObjs.length - 1);
       }
     }
     liveObjs = dedupeLiveObjs(liveObjs.filter((o) => now - o.seenAt < OBJ_TTL_MS));
   }
+
+  window.__getObjDiag = () => {
+    const now = Date.now();
+    return {
+      ts: now,
+      diagMode,
+      objects: liveObjs
+        .filter((o) => (o.hits || 1) >= 2)
+        .map((o) => ({
+          label: o.label,
+          source: o.source || "YOLO",
+          diagOrigin: now - (o.seenAt || 0) > 900 ? `PREV:${o.source || "YOLO"}` : (o.source || "YOLO"),
+          x: +o.x.toFixed(1),
+          y: +o.y.toFixed(1),
+          w: +o.w.toFixed(1),
+          h: +o.h.toFixed(1),
+          score: +(o.score || 0).toFixed(2),
+          hits: o.hits || 1,
+          ageMs: now - (o.seenAt || 0),
+        })),
+    };
+  };
 
   function loadScript(src) {
     return new Promise((resolve, reject) => {
@@ -1170,7 +1243,7 @@
             const maxArea = box.y < 35 ? 120 : 450;
             if (box.w > 25 || box.h > 30 || box.w * box.h > maxArea) continue;
           }
-          objs.push({ ...box, label: OBJ_PT[p.class] });
+          objs.push({ ...box, label: OBJ_PT[p.class], score: p.score });
         }
       }
       const res = motion.applyDetections(boxes, Date.now());
@@ -1385,7 +1458,15 @@
       }
       cand.sort((a, b) => b.score - a.score);
       for (const c of cand) {
-        if (yoloObjs.some((o) => o.label === c.label && iouPct(o, c) > 0.5)) continue;
+        if (
+          yoloObjs.some((o) => {
+            if (o.label === c.label) return iouPct(o, c) > 0.45 || overlapMinPct(o, c) > 0.7;
+            if (isScreen(o.label) && isScreen(c.label))
+              return iouPct(o, c) > 0.3 || overlapMinPct(o, c) > 0.65;
+            return false;
+          })
+        )
+          continue;
         yoloObjs.push(c);
       }
     }
