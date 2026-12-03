@@ -399,7 +399,8 @@
     if (layers.objects) {
       const objDrawn = [];
       liveObjs.forEach((o) => {
-        // nunca desenha duas caixas da mesma coisa (pilha de caixas)
+        // só desenha objeto confirmado (2+ detecções) e nunca duas caixas da mesma coisa
+        if ((o.hits || 1) < 2) return;
         if (objDrawn.some((k) => objSame(k, o))) return;
         objDrawn.push(o);
         drawBox(octx, rect, o, COLORS.objetoClaro, o.label, { predicted: false, stale: false });
@@ -956,28 +957,7 @@
 
   // Objetos do YOLO: atualiza o que já existe (mesma classe + sobreposição) e cria o resto.
   function mergeYoloObjs(dets, now) {
-    for (const d of dets) {
-      let best = null;
-      let bestIou = 0.3;
-      for (const o of liveObjs) {
-        if (o.label !== d.label) continue;
-        const v = iouPct(o, d);
-        if (v > bestIou) {
-          bestIou = v;
-          best = o;
-        }
-      }
-      if (best) {
-        best.x = best.x * 0.5 + d.x * 0.5;
-        best.y = best.y * 0.5 + d.y * 0.5;
-        best.w = best.w * 0.5 + d.w * 0.5;
-        best.h = best.h * 0.5 + d.h * 0.5;
-        best.seenAt = now;
-      } else {
-        liveObjs.push({ label: d.label, x: d.x, y: d.y, w: d.w, h: d.h, seenAt: now });
-      }
-    }
-    liveObjs = dedupeLiveObjs(liveObjs.filter((o) => now - o.seenAt < OBJ_TTL_MS));
+    applyObjDets(dets, now);
   }
 
   // Mesma classe e mesma coisa: sobreposição fraca já basta (COCO e YOLO diferem no tamanho).
@@ -997,7 +977,11 @@
       else {
         // mantém a mais recente (posição e idade)
         const k = out.find((k2) => objSame(k2, o));
-        if (k && o.seenAt > k.seenAt) Object.assign(k, o);
+        if (k) {
+          const hits = Math.max(k.hits || 1, o.hits || 1);
+          if (o.seenAt > k.seenAt) Object.assign(k, o);
+          k.hits = hits;
+        }
       }
     }
     return out;
@@ -1005,39 +989,50 @@
 
   // Suaviza: mesma classe + sobreposição → atualiza; sem par → nova; expira.
   function mergeLiveObjs(dets, now) {
-    const next = [];
+    applyObjDets(dets, now);
+  }
+
+  // Objetos (COCO e YOLO passam por aqui):
+  // - caixa só aparece após 2 detecções (sem piscar de falso positivo);
+  // - movimento suavizado e ignora variações pequenas (sem tremor);
+  // - a mesma coisa vira uma caixa só.
+  function applyObjDets(dets, now) {
     const used = new Set();
     for (const d of dets) {
-      let best = null;
-      let bestIou = 0.3;
+      let bi = -1;
+      let bv = 0.2;
       liveObjs.forEach((o, i) => {
         if (used.has(i) || o.label !== d.label) return;
         const v = iouPct(o, d);
-        if (v > bestIou) {
-          bestIou = v;
-          best = i;
+        if (v > bv) {
+          bv = v;
+          bi = i;
         }
       });
-      if (best !== null) {
-        used.add(best);
-        const o = liveObjs[best];
-        next.push({
-          label: d.label,
-          x: o.x * 0.5 + d.x * 0.5,
-          y: o.y * 0.5 + d.y * 0.5,
-          w: o.w * 0.5 + d.w * 0.5,
-          h: o.h * 0.5 + d.h * 0.5,
-          seenAt: now,
-        });
+      if (bi >= 0) {
+        used.add(bi);
+        const o = liveObjs[bi];
+        const change = Math.max(
+          Math.abs(d.x - o.x),
+          Math.abs(d.y - o.y),
+          Math.abs(d.w - o.w),
+          Math.abs(d.h - o.h)
+        );
+        // deadband: só acompanha se a mudança for maior que ~0,3% do frame
+        if (change > 0.3) {
+          o.x += (d.x - o.x) * 0.25;
+          o.y += (d.y - o.y) * 0.25;
+          o.w += (d.w - o.w) * 0.25;
+          o.h += (d.h - o.h) * 0.25;
+        }
+        o.hits = (o.hits || 1) + 1;
+        o.seenAt = now;
       } else {
-        next.push({ ...d, seenAt: now });
+        liveObjs.push({ label: d.label, x: d.x, y: d.y, w: d.w, h: d.h, seenAt: now, hits: 1 });
+        used.add(liveObjs.length - 1);
       }
     }
-    // mantém objetos vistos há pouco que não apareceram neste tick
-    liveObjs.forEach((o, i) => {
-      if (!used.has(i) && now - o.seenAt < OBJ_TTL_MS) next.push(o);
-    });
-    liveObjs = dedupeLiveObjs(next);
+    liveObjs = dedupeLiveObjs(liveObjs.filter((o) => now - o.seenAt < OBJ_TTL_MS));
   }
 
   function loadScript(src) {
@@ -1147,7 +1142,8 @@
           }
           if (box.w < 0.8 || box.h < 2) continue;
           boxes.push(box);
-        } else if (OBJ_PT[p.class]) {
+        } else if (OBJ_PT[p.class] && !(yoloReady && p.class !== "chair")) {
+          // com YOLO ativo, monitor/notebook vêm só dele (COCO geraria pilha de caixas)
           if (p.class === "chair") {
             // cadeiras da frente são grandes; limite só contra falso positivo absurdo
             // limiar baixo: cadeiras vazias no meio da sala têm score ~0.2–0.3
@@ -1348,8 +1344,8 @@
     const yoloObjs = [];
     for (const oc of [
       { cls: 56, label: "cadeira", min: 0.22 },
-      { cls: 62, label: "monitor", min: 0.3 },
-      { cls: 63, label: "notebook", min: 0.3 },
+      { cls: 62, label: "monitor", min: 0.4 },
+      { cls: 63, label: "notebook", min: 0.4 },
     ]) {
       const cand = [];
       const base = (4 + oc.cls) * N;
