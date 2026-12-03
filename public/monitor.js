@@ -1296,6 +1296,7 @@
     null, [0.2, 0, 0.3, 0.45],
     null, [0.4, 0, 0.3, 0.45],
     null, [0.6, 0, 0.4, 0.6],
+    null, [0.68, 0.45, 0.32, 0.55],
   ];
   const YOLO_STRONG_SCORE = 0.62;
   let yoloPending = [];
@@ -1426,7 +1427,7 @@
     // Cadeira vazia/escura que o COCO-SSD perde ainda é pega aqui.
     const yoloObjs = [];
     for (const oc of [
-      { cls: 56, label: "cadeira", min: 0.22 },
+      { cls: 56, label: "cadeira", min: 0.14 },
       { cls: 62, label: "monitor", min: 0.4 },
       { cls: 63, label: "notebook", min: 0.4 },
     ]) {
