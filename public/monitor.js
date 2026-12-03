@@ -507,12 +507,21 @@
         video.play().catch(() => {});
       });
       hls.on(Hls.Events.ERROR, (_, data) => {
-        if (data.fatal) {
-          videoAvailable = false;
-          motion.clear();
-          playUrl = "";
-          setTimeout(() => attachHls(url), 4000);
+        if (!data.fatal) return;
+        // Erros de rede/mídia são recuperáveis: tenta retomar sem derrubar
+        // o vídeo nem mostrar "Vídeo indisponível" (evita piscar a legenda).
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+          hls.startLoad();
+          return;
         }
+        if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+          hls.recoverMediaError();
+          return;
+        }
+        videoAvailable = false;
+        motion.clear();
+        playUrl = "";
+        setTimeout(() => attachHls(url), 4000);
       });
     } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
       video.src = url;
