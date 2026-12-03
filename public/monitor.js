@@ -459,7 +459,8 @@
     if (!rect.ok) {
       actx.fillStyle = "#e8eef6";
       actx.font = "14px IBM Plex Sans, sans-serif";
-      actx.fillText("Vídeo indisponível", 16, 28);
+      // frame da última análise ainda carregando (não é falha do vídeo)
+      actx.fillText("Carregando frame…", 16, 28);
       return;
     }
     if (layers.zone) drawZone(actx, rect, zone, !!lastAnalysis.detections.zoneHit);
