@@ -35,8 +35,10 @@
 
   const COLORS = {
     pessoa: "#3b82f6",
-    objeto: "#e67e22",
-    objetoClaro: "#f7b26b",
+    monitor: "#f97316",
+    cadeira: "#22c55e",
+    objeto: "#f97316",
+    objetoClaro: "#f97316",
     zona: "#e74c3c",
   };
 
@@ -426,7 +428,8 @@
         const isPrev = nowPaint - (o.seenAt || 0) > 900;
         const src = o.source || "YOLO";
         const origTag = isPrev ? `PREV:${src}` : src;
-        const color = diagMode ? (isPrev ? diagColors.PREV : diagColors[src] || COLORS.objetoClaro) : COLORS.objetoClaro;
+        const normalColor = o.label === "cadeira" ? COLORS.cadeira : COLORS.monitor;
+        const color = diagMode ? (isPrev ? diagColors.PREV : diagColors[src] || normalColor) : normalColor;
         const label = diagMode ? `${o.label} [${origTag}]` : o.label;
         drawBox(octx, rect, o, color, label, { predicted: false, stale: false });
       });
