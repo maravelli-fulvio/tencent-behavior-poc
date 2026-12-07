@@ -16,6 +16,7 @@ const {
   normalizeObjectLabel,
   OBJECT_KEEP,
 } = require("./lib/tracker");
+const serverYolo = require("./lib/server-yolo");
 
 const PORT = Number(process.env.PORT || process.env.BEHAVIOR_PORT || 8788);
 const HOST = process.env.HOST || "0.0.0.0";
@@ -460,7 +461,11 @@ async function runAnalyzeJob(frame) {
   state.analyzeBusy = state.inflight.size > 0;
   try {
     const b64 = frame.jpeg.toString("base64");
+    const serverDetP = peoplePool.browserActive()
+      ? Promise.resolve(null)
+      : serverYolo.detectPeople(frame.jpeg).catch(() => null);
     const th = await callTokenHub(b64, state.zone);
+    const serverDet = await serverDetP;
     const det = normalizeDetections(th.parsed || { summary: th.content });
     if (!state.allowExtraObjects) {
       det.objects = (det.objects || []).filter((o) =>
@@ -483,6 +488,9 @@ async function runAnalyzeJob(frame) {
       now: Date.now(),
       allowExtraObjects: state.allowExtraObjects,
     });
+    if (serverDet && !peoplePool.browserActive()) {
+      peoplePool.confirmFromDetector(serverDet.people, Date.now());
+    }
     peoplePool.prune();
     objectPool.prune();
 
@@ -736,6 +744,8 @@ function tracksPayload() {
     cameraId: CAMERA_ID,
     people: allPeople,
     liveGate: peoplePool.liveActive(now),
+    browserGate: peoplePool.browserActive(now),
+    serverDetector: serverYolo.stats,
     unconfirmedPeople: allPeople.length - people.length,
     objects,
     zone: state.zone,

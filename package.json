@@ -20,6 +20,7 @@
   },
   "dependencies": {
     "dotenv": "^16.4.7",
+    "onnxruntime-node": "^1.20.1",
     "tencentcloud-sdk-nodejs": "^4.1.0"
   }
 }
