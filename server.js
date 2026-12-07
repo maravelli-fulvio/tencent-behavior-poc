@@ -1113,7 +1113,7 @@ const server = http.createServer(async (req, res) => {
         (e) =>
           e.trackId === trackId &&
           e.direction === direction &&
-          nowMs - Date.parse(e.ts) < 5000
+          nowMs - Date.parse(e.ts) < 30000
       );
       if (!dup) {
         let frame = state.lastFrame;
