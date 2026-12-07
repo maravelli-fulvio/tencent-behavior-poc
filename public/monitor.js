@@ -233,6 +233,21 @@
     return inside;
   }
 
+  let snapCanvas = null;
+  function videoSnapshot() {
+    try {
+      if (!video || video.readyState < 2 || !video.videoWidth) return null;
+      snapCanvas = snapCanvas || document.createElement("canvas");
+      snapCanvas.width = 960;
+      snapCanvas.height = Math.round((960 * video.videoHeight) / video.videoWidth);
+      snapCanvas.getContext("2d").drawImage(video, 0, 0, snapCanvas.width, snapCanvas.height);
+      return snapCanvas.toDataURL("image/jpeg", 0.72);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // imagem do instante da passagem (o frame da última análise TokenHub tem 5–15 s de atraso)
   function postDoorEvent(kind, p) {
     fetch("/api/door-event", {
       method: "POST",
@@ -243,6 +258,7 @@
         action: p.action || "",
         cx: p.x + p.w / 2,
         cy: p.y + p.h,
+        image: videoSnapshot(),
       }),
     }).catch(() => {});
   }

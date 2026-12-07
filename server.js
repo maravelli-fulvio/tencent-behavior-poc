@@ -322,6 +322,7 @@ async function captureFrame() {
   const capturedAt = new Date().toISOString();
   const capturedAtMs = Date.now();
   const { buf, path: fpath } = await grabFrameJpeg(state.playHls || PLAY_HLS);
+  pruneSamples();
   state.frameSeq += 1;
   const id = `f${capturedAtMs}_${state.frameSeq}`;
   const durable = path.join(SAMPLES, `${id}.jpg`);
@@ -342,6 +343,36 @@ async function captureFrame() {
   };
   state.metrics.lastCaptureAt = capturedAt;
   return state.lastFrame;
+}
+
+const SAMPLE_KEEP_MS = 30 * 60 * 1000;
+let lastSamplePrune = 0;
+
+/** Apaga frames velhos que nenhum evento/histórico referencia (disco do Render). */
+function pruneSamples() {
+  const now = Date.now();
+  if (now - lastSamplePrune < 5 * 60 * 1000) return;
+  lastSamplePrune = now;
+  const keep = new Set();
+  for (const e of state.events) if (e.frameId) keep.add(`${e.frameId}.jpg`);
+  for (const h of state.history) if (h.frameId) keep.add(`${h.frameId}.jpg`);
+  if (state.lastFrame?.id) keep.add(`${state.lastFrame.id}.jpg`);
+  const la = state.lastAnalysis?.frame?.id;
+  if (la) keep.add(`${la}.jpg`);
+  let names = [];
+  try {
+    names = fs.readdirSync(SAMPLES);
+  } catch (_) {
+    return;
+  }
+  for (const name of names) {
+    const m = /^[fd](\d+)_\d+\.jpg$/.exec(name);
+    if (!m || keep.has(name)) continue;
+    if (now - Number(m[1]) < SAMPLE_KEEP_MS) continue;
+    try {
+      fs.unlinkSync(path.join(SAMPLES, name));
+    } catch (_) {}
+  }
 }
 
 /** Singapore/intl keys must hit tokenhub-intl; China host returns 401002 for the same sk. */
@@ -1085,6 +1116,15 @@ const server = http.createServer(async (req, res) => {
           nowMs - Date.parse(e.ts) < 5000
       );
       if (!dup) {
+        let frame = state.lastFrame;
+        const m = /^data:image\/jpeg;base64,(.+)$/.exec(String(raw.image || ""));
+        if (m && m[1].length < 600000) {
+          const id = `d${nowMs}_${Math.abs(trackId) % 1000000}`;
+          try {
+            fs.writeFileSync(path.join(SAMPLES, `${id}.jpg`), Buffer.from(m[1], "base64"));
+            frame = { id };
+          } catch (_) {}
+        }
         pushPassageEvent(
           {
             direction,
@@ -1093,8 +1133,9 @@ const server = http.createServer(async (req, res) => {
             ts: new Date(nowMs).toISOString(),
             cx: Number(raw.cx) || null,
             cy: Number(raw.cy) || null,
+            frameId: frame?.id || null,
           },
-          state.lastFrame
+          frame
         );
       }
       return json(res, 200, { ok: true, deduped: dup });
