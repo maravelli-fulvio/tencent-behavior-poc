@@ -27,6 +27,7 @@
   let effectiveIntervalSec = 2;
 
   const motion = new LiveMotionTracker();
+  window.__motion = motion;
   let posUpdateCount = 0;
   let posWindowStart = performance.now();
   let measuredPosHz = 0;
@@ -1479,6 +1480,13 @@
       else nextPending.push({ x: b.x, y: b.y, w: b.w, h: b.h, at: nowMs });
     }
     yoloPending = nextPending.concat(yoloPending.filter((p) => nowMs - p.at <= 1500)).slice(0, 30);
+    if (passed.length) {
+      const log = (window.__yoloLast = window.__yoloLast || []);
+      for (const b of passed) {
+        log.push({ t: nowMs, reg: yoloIdx, x: +b.x.toFixed(1), y: +b.y.toFixed(1), w: +b.w.toFixed(1), h: +b.h.toFixed(1), s: +b.score.toFixed(2) });
+      }
+      if (log.length > 200) log.splice(0, log.length - 200);
+    }
     // Objetos no MESMO tensor do YOLO (classes COCO: 56 cadeira, 62 tv, 63 notebook).
     // Cadeira vazia/escura que o COCO-SSD perde ainda é pega aqui.
     const yoloObjs = [];
