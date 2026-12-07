@@ -11,6 +11,7 @@ const { spawn, spawnSync } = require("child_process");
 const { URL } = require("url");
 const {
   TrackPool,
+  iou,
   zoneHitsForPeople,
   normalizeObjectLabel,
   OBJECT_KEEP,
@@ -498,6 +499,11 @@ async function runAnalyzeJob(frame) {
 
     const tracksPeople = peoplePool.list();
     const tracksObjects = objectPool.list();
+    if (peoplePool.liveActive()) {
+      det.people = (det.people || []).filter((p) =>
+        tracksPeople.some((t) => iou(t, p) >= 0.2)
+      );
+    }
     const geoHits = zoneHitsForPeople(tracksPeople, state.zone);
     det.zoneHit = geoHits.length > 0;
     if (det.zoneHit && !det.zoneDetail) {
@@ -720,6 +726,7 @@ async function proxyFetch(target) {
 function tracksPayload() {
   const now = Date.now();
   const people = peoplePool.list(now);
+  const allPeople = peoplePool.listAll(now);
   const objects = objectPool.list(now);
   refreshZoneLive();
   const ages = people.map((p) => p.ageSec).filter((n) => Number.isFinite(n));
@@ -727,7 +734,9 @@ function tracksPayload() {
   return {
     ts: new Date(now).toISOString(),
     cameraId: CAMERA_ID,
-    people,
+    people: allPeople,
+    liveGate: peoplePool.liveActive(now),
+    unconfirmedPeople: allPeople.length - people.length,
     objects,
     zone: state.zone,
     zoneLiveHit: state.zoneLiveHit,

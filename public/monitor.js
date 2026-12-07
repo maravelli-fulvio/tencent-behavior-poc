@@ -332,8 +332,10 @@
           insideZone: srv ? !!srv.insideZone : false,
         };
       });
+    } else if (motion.detectorReady) {
+      displayPeople = [];
     } else {
-      displayPeople = serverTracks.people || [];
+      displayPeople = (serverTracks.people || []).filter((p) => p.confirmed !== false);
     }
     const ages = displayPeople
       .map((p) => Number(p.ageSec))
@@ -712,17 +714,21 @@
       posUpdateCount += moved.length;
       mergeDisplayPeople();
       updateCountChip();
-      const now = Date.now();
-      // caixas locais (detector no navegador) não existem no servidor
-      const serverMoved = moved.filter((m) => m.origin !== "local");
-      if (serverMoved.length && now - lastLivePost > 180) {
-        lastLivePost = now;
-        fetch("/api/tracks/live", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ people: serverMoved, ts: new Date().toISOString() }),
-        }).catch(() => {});
-      }
+    }
+    // Só confirma no servidor o que o detector local valida (lista exibida).
+    // Envia mesmo vazio: sala vazia derruba as alucinações do TokenHub.
+    const now = Date.now();
+    if (motion.detectorReady && now - lastLivePost > 250) {
+      lastLivePost = now;
+      const confirmed = motion
+        .list()
+        .filter((p) => !p.local)
+        .map((p) => ({ trackId: p.trackId, x: p.x, y: p.y, w: p.w, h: p.h }));
+      fetch("/api/tracks/live", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ people: confirmed, ts: new Date().toISOString() }),
+      }).catch(() => {});
     }
     const elapsed = performance.now() - posWindowStart;
     if (elapsed >= 1000) {
@@ -1307,6 +1313,11 @@
     { x: 78.5, y: 61.5, w: 11.0, h: 22.5 },
   ];
   const YOLO_STRONG_SCORE = 0.62;
+  const YOLO_NIGHT_MIN_SCORE = 0.5;
+  const YOLO_NIGHT_STRONG_SCORE = 0.75;
+  const NIGHT_CHROMA_ON = 5;
+  const NIGHT_CHROMA_OFF = 9;
+  let nightMode = false;
   let yoloPending = [];
   let yoloSession = null;
   let yoloIdx = 0;
@@ -1369,6 +1380,23 @@
       f[n + p] = d[q + 1] / 255;
       f[2 * n + p] = d[q + 2] / 255;
     }
+    if (!reg) {
+      let chroma = 0;
+      let cnt = 0;
+      for (let y = padY; y < padY + dh; y += 8) {
+        for (let x = padX; x < padX + dw; x += 8) {
+          const q = (y * YOLO_SIZE + x) * 4;
+          chroma += Math.abs(d[q] - d[q + 1]) + Math.abs(d[q + 1] - d[q + 2]);
+          cnt++;
+        }
+      }
+      const avgChroma = chroma / Math.max(1, cnt);
+      // câmera em IR (P&B) à noite: histerese para não oscilar
+      nightMode = nightMode ? avgChroma < NIGHT_CHROMA_OFF : avgChroma < NIGHT_CHROMA_ON;
+      window.__nightStats = { avgChroma: Math.round(avgChroma * 10) / 10, nightMode };
+    }
+    const minScore = nightMode ? YOLO_NIGHT_MIN_SCORE : YOLO_MIN_SCORE;
+    const strongScore = nightMode ? YOLO_NIGHT_STRONG_SCORE : YOLO_STRONG_SCORE;
     const out = await yoloSession.run({
       images: new window.ort.Tensor("float32", f, [1, 3, YOLO_SIZE, YOLO_SIZE]),
     });
@@ -1378,7 +1406,7 @@
     const cands = [];
     for (let j = 0; j < N; j++) {
       const score = data[4 * N + j];
-      if (score < YOLO_MIN_SCORE) continue;
+      if (score < minScore) continue;
       const cx = data[j];
       const cy = data[N + j];
       const w = data[2 * N + j];
@@ -1417,12 +1445,16 @@
     // Pessoa nova com score médio só vira caixa se aparecer em 2 detecções seguidas
     // (evita encosto de cadeira/reflexo no vidro piscando como "pessoa").
     const nowMs = Date.now();
-    const known = [...motion.local.values()];
+    // só conta como conhecida a caixa que o detector já confirmou; track do TokenHub
+    // sem confirmação pode ser alucinação e não deve "puxar" detecção fraca
+    const known = [...motion.local.values()].filter(
+      (t) => t.detAt && nowMs - t.detAt <= 5000
+    );
     const nextPending = [];
     const passed = [];
     for (const b of boxes) {
       const isKnown = known.some((t) => iouPct(t, b) >= 0.25 || centerNearPct(t, b) <= 0.3);
-      if (isKnown || b.score >= YOLO_STRONG_SCORE) {
+      if (isKnown || b.score >= strongScore) {
         passed.push(b);
         continue;
       }
