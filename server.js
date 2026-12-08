@@ -704,16 +704,23 @@ function ensureRepub() {
 
 async function checkStream() {
   state.playHls = PLAY_HLS;
+  let lastStatus = null;
   try {
     const r = await fetch(PLAY_HLS, {
       method: "GET",
       signal: AbortSignal.timeout(5000),
     });
+    lastStatus = r.status;
     if (r.ok) {
       state.stream = "active";
+      if (state.lastError && /403|Forbidden|hls|m3u8|stream/i.test(state.lastError)) {
+        state.lastError = null;
+      }
       return state.stream;
     }
-  } catch (_) {}
+  } catch (e) {
+    lastStatus = String(e.message || e);
+  }
   try {
     const r2 = await fetch(PLAY_HLS_FALLBACK, {
       method: "GET",
@@ -722,10 +729,23 @@ async function checkStream() {
     if (r2.ok) {
       state.stream = "active";
       state.playHls = PLAY_HLS_FALLBACK;
+      if (state.lastError && /403|Forbidden|hls|m3u8|stream/i.test(state.lastError)) {
+        state.lastError = null;
+      }
       return state.stream;
     }
-  } catch (_) {}
+    lastStatus = lastStatus || r2.status;
+  } catch (e) {
+    lastStatus = lastStatus || String(e.message || e);
+  }
   state.stream = "inactive";
+  // CSS devolve 403 quando domínio está desabilitado ou ninguém publica
+  if (!state.lastError || /403|Forbidden|m3u8/i.test(state.lastError)) {
+    state.lastError =
+      lastStatus === 403
+        ? "Stream CSS offline (403): domínio desabilitado ou câmera sem push. Reative livepush/liveplay ou o NVR."
+        : `Stream CSS offline (${lastStatus}). Sem publicação ativa.`;
+  }
   return state.stream;
 }
 
@@ -1054,24 +1074,25 @@ const server = http.createServer(async (req, res) => {
       return fs.createReadStream(file).pipe(res);
     }
 
-    if (req.method === "GET" && p === "/api/hls/master.m3u8") {
+    if ((req.method === "GET" || req.method === "HEAD") && p === "/api/hls/master.m3u8") {
       await checkStream();
       const src = state.playHls || PLAY_HLS;
       const proxied = await proxyFetch(src);
       if (!proxied.ok) {
         res.writeHead(proxied.status || 502);
-        return res.end("upstream hls error");
+        return res.end(req.method === "HEAD" ? undefined : "upstream hls error");
       }
       const text = rewritePlaylist(proxied.buf.toString("utf8"), src);
       res.writeHead(200, {
         "Content-Type": "application/vnd.apple.mpegurl",
         "Cache-Control": "no-store",
         "Access-Control-Allow-Origin": "*",
+        "Content-Length": Buffer.byteLength(text),
       });
-      return res.end(text);
+      return res.end(req.method === "HEAD" ? undefined : text);
     }
 
-    if (req.method === "GET" && p === "/api/hls/seg") {
+    if ((req.method === "GET" || req.method === "HEAD") && p === "/api/hls/seg") {
       const target = u.searchParams.get("u");
       if (!target || !/^https?:\/\//i.test(target)) {
         res.writeHead(400);
@@ -1092,8 +1113,9 @@ const server = http.createServer(async (req, res) => {
         "Content-Type": ctype,
         "Cache-Control": "no-store",
         "Access-Control-Allow-Origin": "*",
+        "Content-Length": body.length,
       });
-      return res.end(body);
+      return res.end(req.method === "HEAD" ? undefined : body);
     }
 
     if (req.method === "GET" && p === "/api/zone") {
